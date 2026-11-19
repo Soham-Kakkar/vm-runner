@@ -1,18 +1,25 @@
 # VMRunner Deployment Notes
 
-## Server Secret
+## Authentication
 
-The server derives each session seed from `VMRUNNER_SECRET` and the session ID.
-Do not run shared events with the default development secret.
+Add to `.env` (loaded automatically):
 
-```sh
-export VMRUNNER_SECRET="$(openssl rand -hex 32)"
-export VMRUNNER_DATA_DIR=/srv/vmrunner/data
-./server
+```dotenv
+VMRUNNER_JWT_SECRET=paste-output-of-openssl-rand-hex-32
+VMRUNNER_COOKIE_SECURE=true
+VMRUNNER_PUBLIC_ORIGIN=https://ctf.example.com
 ```
 
-For a systemd deployment, set those values in the unit or an environment file
-outside the repository.
+For local HTTP, set cookie security to `false` and origin to `http://localhost:8080`.
+For admin access, register, stop the server, set the account's `role` to `admin`
+in the data directory's `users.json`, then restart.
+
+## VM launch failures
+
+If `qemu-img` cannot create an overlay, the requested launch is cancelled.
+The API returns HTTP 503 with a retry/contact-administrator message. Detailed
+command diagnostics are logged on the server; failed session runtime files are
+removed.
 
 ## Build The Guest Helper
 

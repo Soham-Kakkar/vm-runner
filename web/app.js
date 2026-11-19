@@ -1,15 +1,13 @@
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+  await window.vmrunnerAuth.ready;
+  if (!window.vmrunnerAuth.user) return;
   const ctfList = document.getElementById('ctf-list');
   const ctfCount = document.getElementById('ctf-count');
   const APP_URL = window.location.protocol === 'file:' ? 'http://localhost:8080' : '';
-  const currentUser = JSON.parse(localStorage.getItem('vmrunner_user') || '{}');
+  const currentUser = (window.vmrunnerAuth.user || {});
 
   function authHeaders(extra = {}) {
-    return {
-      ...extra,
-      'X-VMRunner-User': currentUser.username || '',
-      'X-VMRunner-Role': currentUser.role || ''
-    };
+    return extra;
   }
 
   function escapeHTML(value) {
@@ -33,7 +31,7 @@ document.addEventListener('DOMContentLoaded', () => {
   async function loadCTFs() {
     // If this script runs on a page without a CTF list (e.g. the per-CTF page), skip.
     if (!ctfList || !ctfCount) return;
-    const res = await fetch(`${APP_URL}/api/ctfs`, { headers: authHeaders() });
+    const res = await window.vmrunnerAuth.fetch(`${APP_URL}/api/ctfs`, { headers: authHeaders() });
     if (!res.ok) throw new Error('failed to load ctfs');
     const ctfs = await res.json();
     ctfList.innerHTML = '';

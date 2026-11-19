@@ -12,6 +12,7 @@
     .page-header { margin-bottom: 16px; }
     .xterm .xterm-viewport { background-color: #000 !important; }
   </style>
+  <script src="/auth.js"></script>
 </head>
 <body>
   <div class="shell">
@@ -94,9 +95,6 @@
   </script>
   <script src="ctf.js"></script>
   <script>
-    if (!localStorage.getItem('vmrunner_user')) {
-      window.location.href = '/login/';
-    }
   </script>
 </body>
 </html>

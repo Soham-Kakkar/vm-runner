@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Login - VM Runner</title>
   <link rel="stylesheet" href="../styles.css">
+  <script src="/auth.js"></script>
 </head>
 <body class="shell" style="flex-direction: column; align-items: center; justify-content: center;">
   <div class="auth-container">
@@ -38,20 +39,23 @@
         username: document.getElementById('username').value,
         password: document.getElementById('password').value
       };
-      const resp = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      if (resp.ok) {
-        const data = await resp.json();
-        localStorage.setItem('vmrunner_user', JSON.stringify(data.user));
-        localStorage.setItem('vmrunner_token', data.token);
-        window.location.href = '/';
-      } else {
-        const err = await resp.text();
-        document.getElementById('msg').className = 'danger';
-        document.getElementById('msg').textContent = 'Error: ' + err;
+      try {
+        const resp = await window.vmrunnerAuth.fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          window.vmrunnerAuth.user = data.user;
+          window.location.href = '/';
+        } else {
+          const err = await resp.text();
+          document.getElementById('msg').className = 'danger';
+          document.getElementById('msg').textContent = 'Error: ' + err;
+        }
+      } catch {
+        document.getElementById('msg').textContent = 'Unable to reach the server. Please try again.';
       }
     });
   </script>

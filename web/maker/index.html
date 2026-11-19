@@ -13,6 +13,7 @@
     .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
     .table-wrap { overflow-x: auto; }
   </style>
+  <script src="/auth.js"></script>
 </head>
 <body>
   <div class="shell">
@@ -194,16 +195,12 @@
 
   <script src="maker.js"></script>
   <script>
-    const userStr = localStorage.getItem('vmrunner_user');
-    if (!userStr) {
-      window.location.href = '/login/';
-    } else {
-      const user = JSON.parse(userStr);
-      if (user.role !== 'admin') {
+    window.vmrunnerAuth.ready.then(user => {
+      if (user && user.role !== 'admin') {
         alert('Access denied: Admins only.');
-        window.location.href = '/';
+        window.location.replace('/');
       }
-    }
+    });
   </script>
 </body>
 </html>

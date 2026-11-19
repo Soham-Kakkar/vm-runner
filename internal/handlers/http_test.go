@@ -85,10 +85,9 @@ func TestUpdateCTFAllowsCreatorToEditChallenges(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPut, "/api/ctfs/edit-me", strings.NewReader(string(body)))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-VMRunner-User", "alice")
-	req.Header.Set("X-VMRunner-Role", "admin")
+	h := authenticatedTestHandler(t, store, "alice", "admin", req)
 	rr := httptest.NewRecorder()
-	NewHTTPHandler(store, nil).handleCTFActions(rr, req)
+	h.handleCTFActions(rr, req)
 
 	if rr.Code != http.StatusOK {
 		t.Fatalf("update status = %d, body = %s", rr.Code, rr.Body.String())
@@ -115,8 +114,8 @@ func TestUpdateCTFAllowsCreatorToEditChallenges(t *testing.T) {
 	if got.Challenges[0].ID != "q1-original" || !got.Challenges[0].CreatedAt.Equal(createdAt) {
 		t.Fatalf("existing challenge metadata not preserved: id=%q created=%s", got.Challenges[0].ID, got.Challenges[0].CreatedAt)
 	}
-	if got.Challenges[1].ID != "q2-second" {
-		t.Fatalf("new challenge id = %q, want q2-second", got.Challenges[1].ID)
+	if got.Challenges[1].ID == "" || got.Challenges[1].ID == got.Challenges[0].ID {
+		t.Fatal("new question must have its own ID")
 	}
 
 	data, err := os.ReadFile(filepath.Join(baseDir, "ctfs", "edit-me.json"))
@@ -146,31 +145,11 @@ func TestUpdateCTFRejectsNonCreator(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPut, "/api/ctfs/creator-only", strings.NewReader(`{"title":"Nope"}`))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-VMRunner-User", "bob")
-	req.Header.Set("X-VMRunner-Role", "admin")
+	h := authenticatedTestHandler(t, store, "bob", "admin", req)
 	rr := httptest.NewRecorder()
-	NewHTTPHandler(store, nil).handleCTFActions(rr, req)
+	h.handleCTFActions(rr, req)
 
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("update status = %d, want %d; body = %s", rr.Code, http.StatusForbidden, rr.Body.String())
-	}
-}
-
-func TestSameActiveChallengeSessionRejectsDifferentChallenge(t *testing.T) {
-	session := &storage.Session{
-		ID:          "session-1",
-		ChallengeID: "q3-static",
-		Status:      storage.SessionStatusActive,
-	}
-
-	if !sameActiveChallengeSession(session, "q3-static") {
-		t.Fatalf("sameActiveChallengeSession rejected matching active challenge")
-	}
-	if sameActiveChallengeSession(session, "q1-text") {
-		t.Fatalf("sameActiveChallengeSession accepted mismatched challenge")
-	}
-	session.Status = storage.SessionStatusStopped
-	if sameActiveChallengeSession(session, "q3-static") {
-		t.Fatalf("sameActiveChallengeSession accepted stopped session")
 	}
 }

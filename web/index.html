@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Dashboard - VM Runner</title>
   <link rel="stylesheet" href="styles.css">
+  <script src="/auth.js"></script>
 </head>
 <body>
   <div class="shell">
@@ -52,23 +53,21 @@
 
   <script src="app.js"></script>
   <script>
-    // Auth & Role check
-    const userStr = localStorage.getItem('vmrunner_user');
-    if (!userStr) {
-      window.location.href = '/landing/';
-    } else {
-      const user = JSON.parse(userStr);
+    window.vmrunnerAuth.ready.then(user => {
+      if (!user) return;
       document.getElementById('user-display').textContent = user.username;
       if (user.role === 'admin') {
         document.getElementById('nav-maker').classList.remove('hidden');
         document.getElementById('create-btn').classList.remove('hidden');
       }
-    }
+    });
 
-    document.getElementById('logout-btn').addEventListener('click', e => {
+    document.getElementById('logout-btn').addEventListener('click', async e => {
       e.preventDefault();
-      localStorage.removeItem('vmrunner_user');
-      localStorage.removeItem('vmrunner_token');
+      const response = await window.vmrunnerAuth.fetch('/api/auth/logout', { method: 'POST' });
+      if (!response.ok) return;
+      window.vmrunnerAuth.user = null;
+      try { localStorage.removeItem('vmrunner_current_session'); } catch {}
       window.location.href = '/landing/';
     });
   </script>

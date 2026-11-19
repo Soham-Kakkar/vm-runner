@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -64,7 +65,7 @@ func (qm *QEMUManager) Start() error {
 		qm.VNCPort = wsPort
 		vncDisplay := vncPort - 5900
 		commonArgs = append(commonArgs,
-			"-vnc", fmt.Sprintf(":%d,websocket=%d", vncDisplay, wsPort),
+			"-vnc", fmt.Sprintf("127.0.0.1:%d,websocket=127.0.0.1:%d", vncDisplay, wsPort),
 			"-vga", "std",
 			"-serial", "mon:stdio",
 			"-usb",
@@ -84,9 +85,11 @@ func (qm *QEMUManager) Start() error {
 		if qm.Config.ImageFormat == "qcow2" || qm.Config.ImageFormat == "raw" {
 			if qm.RuntimeDir != "" {
 				qm.overlayPath = filepath.Join(qm.RuntimeDir, "overlay.qcow2")
-				if err := qm.createOverlay(); err == nil {
-					imageArg = qm.overlayPath
+				if err := qm.createOverlay(); err != nil {
+					_ = os.Remove(qm.overlayPath)
+					return fmt.Errorf("create session overlay: %w", err)
 				}
+				imageArg = qm.overlayPath
 			}
 			args = append(args, "-drive", fmt.Sprintf("file=%s,if=virtio", imageArg))
 		} else {
@@ -257,11 +260,15 @@ func (qm *QEMUManager) createOverlay() error {
 		return nil
 	}
 	_ = os.MkdirAll(qm.RuntimeDir, 0o755)
-	cmd := exec.Command("qemu-img", "create", "-f", "qcow2", "-b", qm.Config.ImagePath, "-B", qm.driveFormat(), qm.overlayPath)
-	if err := cmd.Run(); err != nil {
-		// QEMU <= 10.0 used -F for the backing format; QEMU 10.1+ uses -B.
-		cmd = exec.Command("qemu-img", "create", "-f", "qcow2", "-b", qm.Config.ImagePath, "-F", qm.driveFormat(), qm.overlayPath)
-		return cmd.Run()
+	// -F specifies the backing format. Never fall back to opening the base writable.
+	// Backing paths are resolved relative to the overlay, not the server cwd.
+	backingPath, err := filepath.Abs(qm.Config.ImagePath)
+	if err != nil {
+		return fmt.Errorf("resolve backing image: %w", err)
+	}
+	cmd := exec.Command("qemu-img", "create", "-f", "qcow2", "-b", backingPath, "-F", qm.driveFormat(), qm.overlayPath)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("qemu-img: %w: %s", err, strings.TrimSpace(string(output)))
 	}
 	return nil
 }

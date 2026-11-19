@@ -17,18 +17,27 @@ import (
 type HTTPHandler struct {
 	challengeStore *storage.FileStore
 	sessionManager *service.SessionManager
+	auth           *Auth
 }
 
 const maxQCOW2UploadBytes = 40 << 30
 
-func NewHTTPHandler(cs *storage.FileStore, sm *service.SessionManager) *HTTPHandler {
-	return &HTTPHandler{challengeStore: cs, sessionManager: sm}
+func NewHTTPHandler(cs *storage.FileStore, sm *service.SessionManager, auth ...*Auth) *HTTPHandler {
+	var a *Auth
+	if len(auth) > 0 {
+		a = auth[0]
+	} else {
+		a = NewAuth(cs)
+	}
+	return &HTTPHandler{challengeStore: cs, sessionManager: sm, auth: a}
 }
 
 func (h *HTTPHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/health", h.handleHealth)
 	mux.HandleFunc("/api/auth/register", h.handleAuth)
 	mux.HandleFunc("/api/auth/login", h.handleAuth)
+	mux.HandleFunc("/api/auth/me", h.handleMe)
+	mux.HandleFunc("/api/auth/logout", h.handleLogout)
 	mux.HandleFunc("/api/uploads/qcow2", h.handleQCOW2Upload)
 	mux.HandleFunc("/api/ctfs", h.handleCTFs)
 	mux.HandleFunc("/api/ctfs/", h.handleCTFActions)
@@ -44,14 +53,27 @@ func (h *HTTPHandler) handleAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req storage.User
+	if !h.auth.available(w) || !h.auth.checkOrigin(w, r) {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	var req struct {
+		Username   string `json:"username"`
+		Password   string `json:"password"`
+		Name       string `json:"name"`
+		ExternalID string `json:"id"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 
 	req.Username = strings.TrimSpace(req.Username)
-	req.Password = strings.TrimSpace(req.Password)
+	if len(req.Password) > 72 {
+		http.Error(w, "password must be at most 72 bytes", http.StatusBadRequest)
+		return
+	}
 	if req.Username == "" || req.Password == "" {
 		http.Error(w, "username and password are required", http.StatusBadRequest)
 		return
@@ -64,32 +86,38 @@ func (h *HTTPHandler) handleAuth(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "name and id are required", http.StatusBadRequest)
 			return
 		}
-		req.Role = normalizeRole(req.Role)
-		if req.Role == "" {
-			req.Role = "user"
-		}
-		if req.Role != "user" && req.Role != "admin" {
-			http.Error(w, "role must be user or admin", http.StatusBadRequest)
-			return
-		}
-		if err := h.challengeStore.CreateUser(req); err != nil {
-			http.Error(w, err.Error(), http.StatusConflict)
+		user := storage.User{Username: req.Username, Name: req.Name, ExternalID: req.ExternalID, Role: "user"}
+		if err := h.challengeStore.CreateUser(user, req.Password); err != nil {
+			if errors.Is(err, storage.ErrUserExists) {
+				http.Error(w, "user already exists", http.StatusConflict)
+			} else {
+				log.Printf("registration failed: %v", err)
+				http.Error(w, "unable to create account; please try again", http.StatusServiceUnavailable)
+			}
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]string{"status": "registered"})
 		return
 	}
 
-	user, err := h.challengeStore.GetUser(req.Username)
-	if err != nil || user.Password != req.Password {
-		http.Error(w, "invalid username or password", http.StatusUnauthorized)
+	user, err := h.challengeStore.AuthenticateUser(req.Username, req.Password)
+	if err != nil {
+		if errors.Is(err, storage.ErrInvalidCredentials) {
+			http.Error(w, "invalid username or password", http.StatusUnauthorized)
+		} else {
+			log.Printf("login storage error: %v", err)
+			http.Error(w, "unable to sign in; please try again", http.StatusServiceUnavailable)
+		}
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status": "logged-in",
-		"user":   user,
-		"token":  "dummy-session-token",
-	})
+	token, err := h.auth.issue(user.Username)
+	if err != nil {
+		log.Printf("token signing failed: %v", err)
+		http.Error(w, "unable to sign in; please try again", http.StatusServiceUnavailable)
+		return
+	}
+	h.auth.setCookie(w, token, int(tokenLifetime.Seconds()))
+	writeJSON(w, http.StatusOK, map[string]any{"status": "logged-in", "user": publicUser(user)})
 }
 
 func (h *HTTPHandler) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -412,7 +440,7 @@ func (h *HTTPHandler) handleSessions(w http.ResponseWriter, r *http.Request) {
 		h.handleCreateSession(w, r, user)
 	case http.MethodGet:
 		active := h.sessionManager.GetActiveSession()
-		if active == nil || (active.UserID != "" && active.UserID != user.Username && !isAdmin(user)) {
+		if active == nil || (active.UserID != user.Username && !isAdmin(user)) {
 			writeJSON(w, http.StatusOK, nil)
 			return
 		}
@@ -484,7 +512,7 @@ func (h *HTTPHandler) handleCreateSession(w http.ResponseWriter, r *http.Request
 
 	if req.SessionID != "" {
 		if s, err := h.sessionManager.GetSession(req.SessionID); err == nil && s.Status == storage.SessionStatusActive {
-			if s.UserID != "" && s.UserID != user.Username && !isAdmin(user) {
+			if s.UserID != user.Username && !isAdmin(user) {
 				http.Error(w, "session belongs to another user", http.StatusForbidden)
 				return
 			}
@@ -514,14 +542,15 @@ func (h *HTTPHandler) handleCreateSession(w http.ResponseWriter, r *http.Request
 	session, err := h.sessionManager.StartSessionWithID(req.ChallengeID, req.SessionID, user.Username)
 	if err != nil {
 		if errors.Is(err, service.ErrSessionExists) {
-			if s, ge := h.sessionManager.GetSession(req.SessionID); ge == nil {
+			if s, ge := h.sessionManager.GetSession(req.SessionID); ge == nil && (s.UserID == user.Username || isAdmin(user)) {
 				writeJSON(w, http.StatusOK, s)
 				return
 			}
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		log.Printf("session launch failed: %v", err)
+		http.Error(w, "unable to start the VM; please try again or contact the administrator", http.StatusServiceUnavailable)
 		return
 	}
 
@@ -548,7 +577,7 @@ func (h *HTTPHandler) handleGetSession(w http.ResponseWriter, r *http.Request, s
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
 	}
-	if session.UserID != "" && session.UserID != user.Username && !isAdmin(user) {
+	if session.UserID != user.Username && !isAdmin(user) {
 		http.Error(w, "session belongs to another user", http.StatusForbidden)
 		return
 	}
@@ -565,7 +594,7 @@ func (h *HTTPHandler) handleGetActiveSession(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	active := h.sessionManager.GetActiveSession()
-	if active == nil || (active.UserID != "" && active.UserID != user.Username && !isAdmin(user)) {
+	if active == nil || (active.UserID != user.Username && !isAdmin(user)) {
 		writeJSON(w, http.StatusOK, nil)
 		return
 	}
@@ -582,7 +611,7 @@ func (h *HTTPHandler) handleStopSession(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
 	}
-	if session.UserID != "" && session.UserID != user.Username && !isAdmin(user) {
+	if session.UserID != user.Username && !isAdmin(user) {
 		http.Error(w, "session belongs to another user", http.StatusForbidden)
 		return
 	}
@@ -611,7 +640,7 @@ func (h *HTTPHandler) handleSubmitAnswer(w http.ResponseWriter, r *http.Request,
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
 	}
-	if session.UserID != "" && session.UserID != user.Username && !isAdmin(user) {
+	if session.UserID != user.Username && !isAdmin(user) {
 		http.Error(w, "session belongs to another user", http.StatusForbidden)
 		return
 	}
@@ -743,22 +772,7 @@ func normalizeRole(value string) string {
 }
 
 func (h *HTTPHandler) requireUser(w http.ResponseWriter, r *http.Request) (*storage.User, bool) {
-	username := strings.TrimSpace(r.Header.Get("X-VMRunner-User"))
-	role := normalizeRole(r.Header.Get("X-VMRunner-Role"))
-	if username == "" || role == "" {
-		http.Error(w, "login required", http.StatusUnauthorized)
-		return nil, false
-	}
-	user, err := h.challengeStore.GetUser(username)
-	if err != nil {
-		http.Error(w, "invalid user", http.StatusUnauthorized)
-		return nil, false
-	}
-	if normalizeRole(user.Role) != role {
-		http.Error(w, "invalid role", http.StatusForbidden)
-		return nil, false
-	}
-	return user, true
+	return h.auth.user(w, r)
 }
 
 func isAdmin(user *storage.User) bool {

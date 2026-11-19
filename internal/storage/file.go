@@ -13,7 +13,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 const (
@@ -106,12 +109,12 @@ type Session struct {
 }
 
 type User struct {
-	Username   string    `json:"username"`
-	Password   string    `json:"password"` // In a real app, this should be hashed
-	Role       string    `json:"role"`     // "admin" or "user"
-	Name       string    `json:"name"`
-	ExternalID string    `json:"id"`
-	CreatedAt  time.Time `json:"created_at"`
+	Username     string    `json:"username"`
+	PasswordHash string    `json:"password_hash,omitempty"`
+	Role         string    `json:"role"` // "admin" or "user"
+	Name         string    `json:"name"`
+	ExternalID   string    `json:"id"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 type TelemetryEvent struct {
@@ -138,10 +141,10 @@ type Scoreboard struct {
 }
 
 type FileStore struct {
+	userMu        sync.Mutex
 	basePath      string
 	ctfPath       string
 	userPath      string
-	legacyPath    string
 	uploadPath    string
 	telemetryPath string
 }
@@ -151,7 +154,6 @@ func NewFileStore(basePath string) *FileStore {
 		basePath:      basePath,
 		ctfPath:       filepath.Join(basePath, "ctfs"),
 		userPath:      filepath.Join(basePath, "users.json"),
-		legacyPath:    filepath.Join(basePath, "challenges"),
 		uploadPath:    filepath.Join(basePath, "uploads", "qcow2"),
 		telemetryPath: filepath.Join(basePath, "telemetry"),
 	}
@@ -325,6 +327,8 @@ func MarshalIndentNoEscape(v any) ([]byte, error) {
 }
 
 func (s *FileStore) GetUser(username string) (*User, error) {
+	s.userMu.Lock()
+	defer s.userMu.Unlock()
 	users, err := s.loadUsers()
 	if err != nil {
 		return nil, err
@@ -334,19 +338,26 @@ func (s *FileStore) GetUser(username string) (*User, error) {
 			return &u, nil
 		}
 	}
-	return nil, fmt.Errorf("user not found")
+	return nil, ErrUserNotFound
 }
 
-func (s *FileStore) CreateUser(user User) error {
+func (s *FileStore) CreateUser(user User, password string) error {
+	s.userMu.Lock()
+	defer s.userMu.Unlock()
 	users, err := s.loadUsers()
 	if err != nil {
-		users = []User{}
+		return err
 	}
 	for _, u := range users {
 		if u.Username == user.Username || u.ExternalID != "" && u.ExternalID == user.ExternalID {
-			return fmt.Errorf("user already exists")
+			return ErrUserExists
 		}
 	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	user.PasswordHash = string(hash)
 	user.CreatedAt = time.Now().UTC()
 	users = append(users, user)
 	return s.saveUsers(users)
@@ -372,7 +383,26 @@ func (s *FileStore) saveUsers(users []User) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.userPath, data, 0o644)
+	if err := os.MkdirAll(s.basePath, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(s.basePath, ".users-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), s.userPath)
 }
 
 func (s *FileStore) telemetryDir(ctfID string) string {
@@ -487,17 +517,6 @@ func (s *FileStore) IncrementScore(ctfID, username string) (Scoreboard, error) {
 	return board, nil
 }
 
-func (s *FileStore) ListCTFs() ([]CTF, error) {
-	ctfs, err := s.loadCTFDirectory()
-	if err != nil {
-		return nil, err
-	}
-	if len(ctfs) > 0 {
-		return ctfs, nil
-	}
-	return s.loadLegacyCTFs()
-}
-
 func (s *FileStore) GetCTF(id string) (CTF, error) {
 	ctfs, err := s.ListCTFs()
 	if err != nil {
@@ -569,7 +588,7 @@ func (s *FileStore) CreateChallenge(ctfID string, challenge Challenge) error {
 	return s.CreateCTF(ctf)
 }
 
-func (s *FileStore) loadCTFDirectory() ([]CTF, error) {
+func (s *FileStore) ListCTFs() ([]CTF, error) {
 	entries, err := os.ReadDir(s.ctfPath)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -588,42 +607,6 @@ func (s *FileStore) loadCTFDirectory() ([]CTF, error) {
 			return nil, err
 		}
 		ctfs = append(ctfs, ctf)
-	}
-	return ctfs, nil
-}
-
-func (s *FileStore) loadLegacyCTFs() ([]CTF, error) {
-	entries, err := os.ReadDir(s.legacyPath)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
-	}
-
-	ctfs := make([]CTF, 0)
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		configPath := filepath.Join(s.legacyPath, entry.Name(), "config.json")
-		if _, err := os.Stat(configPath); err != nil {
-			continue
-		}
-		legacy, err := s.readLegacyChallenge(configPath)
-		if err != nil {
-			return nil, err
-		}
-		ctfs = append(ctfs, CTF{
-			ID:         legacy.CTFID,
-			Title:      legacy.Title,
-			OwnerID:    "system",
-			Visibility: CTFVisibilityPublic,
-			Status:     CTFStatusPublished,
-			Challenges: []Challenge{legacy},
-			CreatedAt:  legacy.CreatedAt,
-			UpdatedAt:  legacy.UpdatedAt,
-		})
 	}
 	return ctfs, nil
 }
@@ -649,50 +632,6 @@ func (s *FileStore) readCTF(path string) (CTF, error) {
 	return ctf, nil
 }
 
-func (s *FileStore) readLegacyChallenge(configPath string) (Challenge, error) {
-	type legacyQuestion struct {
-		ID     string `json:"id"`
-		Order  int    `json:"order"`
-		Text   string `json:"text"`
-		Answer string `json:"answer"`
-		Hint   string `json:"hint,omitempty"`
-	}
-	type legacyChallenge struct {
-		ID          string           `json:"id"`
-		Name        string           `json:"name"`
-		Description string           `json:"description"`
-		VMConfig    VMConfig         `json:"vm_config"`
-		Questions   []legacyQuestion `json:"questions"`
-	}
-
-	var legacy legacyChallenge
-	data, err := os.ReadFile(configPath)
-	if err != nil {
-		return Challenge{}, fmt.Errorf("failed to read config file %s: %w", configPath, err)
-	}
-	if err := json.Unmarshal(data, &legacy); err != nil {
-		return Challenge{}, fmt.Errorf("failed to unmarshal legacy challenge config %s: %w", configPath, err)
-	}
-
-	challenge := Challenge{
-		ID:          legacy.ID,
-		CTFID:       filepath.Base(filepath.Dir(configPath)),
-		Title:       legacy.Name,
-		Description: legacy.Description,
-		ImageID:     legacy.ID,
-		Validator:   ChallengeValidatorStatic,
-		VMConfig:    legacy.VMConfig,
-		CreatedAt:   time.Now().UTC(),
-		UpdatedAt:   time.Now().UTC(),
-	}
-	if len(legacy.Questions) > 0 {
-		challenge.Flag = legacy.Questions[0].Answer
-		challenge.QuestionNo = legacy.Questions[0].Order
-	}
-	challenge.VMConfig.ImagePath = s.resolveImagePath(configPath, challenge.VMConfig.ImagePath)
-	return challenge, nil
-}
-
 func (s *FileStore) resolveImagePath(configPath, imagePath string) string {
 	if imagePath == "" {
 		return ""
@@ -707,7 +646,6 @@ func (s *FileStore) resolveImagePath(configPath, imagePath string) string {
 	candidates := []string{
 		filepath.Join(base, imagePath),
 		filepath.Join(s.basePath, imagePath),
-		filepath.Join(s.legacyPath, filepath.Base(base), imagePath),
 	}
 	for _, candidate := range candidates {
 		if _, err := os.Stat(candidate); err == nil {
@@ -715,4 +653,31 @@ func (s *FileStore) resolveImagePath(configPath, imagePath string) string {
 		}
 	}
 	return imagePath
+}
+
+var ErrUserNotFound = errors.New("user not found")
+
+var ErrInvalidCredentials = errors.New("invalid username or password")
+var ErrUserExists = errors.New("user already exists")
+
+// AuthenticateUser verifies the stored password hash.
+func (s *FileStore) AuthenticateUser(username, password string) (*User, error) {
+	s.userMu.Lock()
+	defer s.userMu.Unlock()
+	users, err := s.loadUsers()
+	if err != nil {
+		return nil, err
+	}
+	for i := range users {
+		u := &users[i]
+		if u.Username != username {
+			continue
+		}
+		if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
+			return nil, ErrInvalidCredentials
+		}
+		copy := *u
+		return &copy, nil
+	}
+	return nil, ErrInvalidCredentials
 }

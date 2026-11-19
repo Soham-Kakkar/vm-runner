@@ -1,4 +1,6 @@
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+  await window.vmrunnerAuth.ready;
+  if (!window.vmrunnerAuth.user) return;
   const params = new URLSearchParams(window.location.search);
   const id = params.get('id');
   const titleEl = document.getElementById('ctf-title');
@@ -6,14 +8,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const challengeList = document.getElementById('challenge-list');
 
   const APP_URL = window.location.protocol === 'file:' ? 'http://localhost:8080' : '';
-  const currentUser = JSON.parse(localStorage.getItem('vmrunner_user') || '{}');
 
   function authHeaders(extra = {}) {
-    return {
-      ...extra,
-      'X-VMRunner-User': currentUser.username || '',
-      'X-VMRunner-Role': currentUser.role || ''
-    };
+    return extra;
   }
 
   function ensureToastContainer() {
@@ -183,7 +180,12 @@ document.addEventListener('DOMContentLoaded', () => {
         showToast(message, 'error');
       }
     };
-    ws.onclose = () => { if (termListener) { try { termListener.dispose(); } catch {} termListener = null; } };
+    const connectedSocket = ws;
+    ws.onclose = () => {
+      if (ws !== connectedSocket) return;
+      if (termListener) { try { termListener.dispose(); } catch {} termListener = null; }
+      t.write('\r\nConnection closed. Reload to reconnect; sign in again if your session expired.\r\n');
+    };
   }
 
   function disableAnswerInput(disabled) {
@@ -286,7 +288,7 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       const sid = localStorage.getItem(STORAGE_KEY);
       if (!sid) return;
-      const resp = await fetch(`${APP_URL}/api/sessions/${encodeURIComponent(sid)}`, { headers: authHeaders() });
+      const resp = await window.vmrunnerAuth.fetch(`${APP_URL}/api/sessions/${encodeURIComponent(sid)}`, { headers: authHeaders() });
       if (!resp.ok) { clearSessionStorage(); return; }
       const session = await resp.json();
       if (!session || !session.challenge || session.challenge.ctf_id !== id) {
@@ -301,7 +303,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   async function submitAnswer(answer) {
     if (!currentSession) return;
-    const resp = await fetch(`${APP_URL}/api/sessions/${currentSession.id}/submit-answer`, {
+    const resp = await window.vmrunnerAuth.fetch(`${APP_URL}/api/sessions/${currentSession.id}/submit-answer`, {
       method: 'POST',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ answer, last_command: lastTerminalCommand })
@@ -325,7 +327,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   async function stopCurrentSession() {
     if (!currentSession) return;
-    await fetch(`${APP_URL}/api/sessions/${currentSession.id}/stop`, { method: 'POST', headers: authHeaders() });
+    await window.vmrunnerAuth.fetch(`${APP_URL}/api/sessions/${currentSession.id}/stop`, { method: 'POST', headers: authHeaders() });
     if (ws) { try { ws.close(); } catch {} ws = null; }
     if (rfb) { try { rfb.disconnect(); } catch {} rfb = null; }
     destroyTerminal();
@@ -344,7 +346,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   async function loadCTF() {
     if (!id) return;
-    const res = await fetch(`${APP_URL}/api/ctfs/${encodeURIComponent(id)}`, { headers: authHeaders() });
+    const res = await window.vmrunnerAuth.fetch(`${APP_URL}/api/ctfs/${encodeURIComponent(id)}`, { headers: authHeaders() });
     if (!res.ok) { titleEl.textContent = 'CTF not found'; return; }
     const ctf = await res.json();
     titleEl.textContent = ctf.title || id;
@@ -361,7 +363,7 @@ document.addEventListener('DOMContentLoaded', () => {
           try {
             const staleID = localStorage.getItem(STORAGE_KEY);
             if (staleID) {
-              await fetch(`${APP_URL}/api/sessions/${encodeURIComponent(staleID)}/stop`, { method: 'POST', headers: authHeaders() });
+              await window.vmrunnerAuth.fetch(`${APP_URL}/api/sessions/${encodeURIComponent(staleID)}/stop`, { method: 'POST', headers: authHeaders() });
               clearSessionStorage();
             }
           } catch (e) {}
@@ -373,7 +375,7 @@ document.addEventListener('DOMContentLoaded', () => {
             body.session_id = currentSession.id;
           }
         } catch (e) {}
-        const resp = await fetch(`${APP_URL}/api/sessions`, { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
+        const resp = await window.vmrunnerAuth.fetch(`${APP_URL}/api/sessions`, { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
         if (!resp.ok) {
           const err = await resp.text();
           alert(`Failed to start session: ${err || resp.statusText}`);

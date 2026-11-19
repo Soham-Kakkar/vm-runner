@@ -48,13 +48,37 @@ VM Runner is a Go-based CTF session platform for launching QEMU-backed challenge
    ```
 4. Build a challenge qcow2 from an ISO by following `docs/ISO_TO_QCOW2.md`.
 5. Define your CTFs in the web maker or in `data/ctfs/*.json`.
-6. Start the server:
+6. Create `.env` from `.env.example`, or add the missing settings to your existing
+   `.env`. Generate a JWT secret with `openssl rand -hex 32` and paste its output
+   as the value of `VMRUNNER_JWT_SECRET`. For local HTTP, use:
+   ```dotenv
+   VMRUNNER_JWT_SECRET=paste-the-generated-secret-here
+   VMRUNNER_COOKIE_SECURE=false
+   VMRUNNER_PUBLIC_ORIGIN=http://localhost:8080
+   ```
+   The server loads `.env` automatically. See `docs/DEPLOY.md` for production
+   settings and administrator setup.
+7. Start the server:
    ```bash
    ./server
    ```
-7. Access the dashboard at `http://localhost:8080`.
+8. Access the dashboard at `http://localhost:8080`.
+
+### Authentication
+
+Sign in through `/login/`. API requests and terminal/VNC connections use an
+HttpOnly JWT cookie that expires after one hour. Username and role headers are
+not accepted as credentials. Public registration creates solver accounts only.
+Missing authentication configuration returns a recoverable `503`; the server
+continues serving health checks and static pages. Failed VM overlay creation
+cancels that launch, reports a retryable error, and never opens the base image
+as a writable fallback.
 
 ### API Overview
+- `POST /api/auth/register`
+- `POST /api/auth/login`
+- `GET /api/auth/me`
+- `POST /api/auth/logout`
 - `GET /api/ctfs`
 - `POST /api/ctfs`
 - `PUT /api/ctfs/:id`
@@ -71,6 +95,6 @@ VM Runner is a Go-based CTF session platform for launching QEMU-backed challenge
 ## 🛤️ Roadmap
 
 - [ ] **Networking Isolation:** Implement Tap/Bridge networking with firewall rules to isolate guest VMs from each other and the host network.
-- [ ] **User Authentication:** Support for multiple users with secure session management and persistence.
+- [x] **User Authentication:** JWT cookie authentication, hashed passwords, and server-side role checks.
 - [ ] **Resource Quotas:** Fine-grained CPU and memory limiting per challenge session.
 - [ ] **Advanced Guest Integration:** Automated resolution resizing based on browser viewport dimensions using SPICE guest agents.

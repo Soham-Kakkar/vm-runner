@@ -11,16 +11,39 @@ import (
 	"github.com/gorilla/websocket"
 
 	"vm-runner/internal/service"
+	"vm-runner/internal/storage"
 )
 
-var upgrader = websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
+var upgrader = websocket.Upgrader{}
 
 type WebSocketHandler struct {
 	sessionManager *service.SessionManager
+	auth           *Auth
 }
 
-func NewWebSocketHandler(sm *service.SessionManager) *WebSocketHandler {
-	return &WebSocketHandler{sessionManager: sm}
+func NewWebSocketHandler(sm *service.SessionManager, auth *Auth) *WebSocketHandler {
+	return &WebSocketHandler{sessionManager: sm, auth: auth}
+}
+
+func (h *WebSocketHandler) authorize(w http.ResponseWriter, r *http.Request, sessionID string) (*storage.Session, bool) {
+	user, ok := h.auth.user(w, r)
+	if !ok {
+		return nil, false
+	}
+	session, err := h.sessionManager.GetSession(sessionID)
+	if err != nil {
+		http.Error(w, "session not found", http.StatusNotFound)
+		return nil, false
+	}
+	if session.UserID != user.Username && !isAdmin(user) {
+		http.Error(w, "session belongs to another user", http.StatusForbidden)
+		return nil, false
+	}
+	if session.Status != storage.SessionStatusActive {
+		http.Error(w, "session is not active", http.StatusConflict)
+		return nil, false
+	}
+	return session, true
 }
 
 func (h *WebSocketHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
@@ -33,17 +56,22 @@ func (h *WebSocketHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	conn, err := upgrader.Upgrade(w, r, nil)
+	if _, ok := h.authorize(w, r, sessionID); !ok {
+		return
+	}
+	localUpgrader := upgrader
+	localUpgrader.CheckOrigin = h.auth.validOrigin
+	conn, err := localUpgrader.Upgrade(w, r, nil)
 	if err != nil {
 		// Log headers to help diagnose non-websocket requests hitting this endpoint.
 		log.Printf("failed to upgrade websocket for session %s: %v; remote=%s; Upgrade=%q; Connection=%q", sessionID, err, r.RemoteAddr, r.Header.Get("Upgrade"), r.Header.Get("Connection"))
-		for name, vals := range r.Header {
-			log.Printf("WS header %s: %v", name, vals)
-		}
 		http.Error(w, "websocket upgrade failed", http.StatusBadRequest)
 		return
 	}
 
+	defer conn.Close()
+	expiry := h.auth.expireSocket(r, conn)
+	defer expiry.Stop()
 	log.Printf("websocket connection established for session %s from %s", sessionID, r.RemoteAddr)
 	send := make(chan service.WebSocketMessage, 256)
 	if err := h.sessionManager.RegisterWebSocket(sessionID, send); err != nil {
@@ -96,30 +124,35 @@ func (h *WebSocketHandler) ServeVNC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session, err := h.sessionManager.GetSession(sessionID)
-	if err != nil {
-		http.Error(w, "session not found", http.StatusNotFound)
+	session, ok := h.authorize(w, r, sessionID)
+	if !ok {
 		return
 	}
+	port, err := h.sessionManager.GetVNCPort(sessionID)
+	if err != nil || port <= 0 {
+		http.Error(w, "VM display is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+
 	if session.Challenge.VMConfig.DisplayType != "vnc" {
 		http.Error(w, "session does not expose vnc", http.StatusBadRequest)
 		return
 	}
 
-	conn, err := upgrader.Upgrade(w, r, nil)
+	localUpgrader := upgrader
+	localUpgrader.CheckOrigin = h.auth.validOrigin
+	conn, err := localUpgrader.Upgrade(w, r, nil)
 	if err != nil {
 		log.Printf("failed to upgrade vnc websocket for session %s: %v", sessionID, err)
 		return
 	}
 	defer conn.Close()
+	expiry := h.auth.expireSocket(r, conn)
+	defer expiry.Stop()
 
 	var qemuConn *websocket.Conn
 	dialer := websocket.Dialer{}
-	// Prefer the port configured on the session's qemu manager; fall back to 5701.
-	port := 5701
-	if p, err := h.sessionManager.GetVNCPort(sessionID); err == nil && p > 0 {
-		port = p
-	}
+
 	for i := 0; i < 10; i++ {
 		qemuConn, _, err = dialer.Dial(fmt.Sprintf("ws://127.0.0.1:%d", port), nil)
 		if err == nil {

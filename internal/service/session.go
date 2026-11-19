@@ -180,12 +180,17 @@ func (sm *SessionManager) StartSessionWithID(challengeID, sessionID, userID stri
 		}
 		sm.mu.RUnlock()
 	}
+	// IDs become directory names; reject paths before touching disk.
+	if _, err := uuid.Parse(sessionID); err != nil {
+		return nil, fmt.Errorf("session id must be a UUID")
+	}
 	seed := sm.deriveSeed(sessionID)
 	runtimePath := filepath.Join(sm.runtimeBase, sessionID)
-	if err := os.MkdirAll(runtimePath, 0o755); err != nil {
+	if err := os.Mkdir(runtimePath, 0o755); err != nil {
 		return nil, fmt.Errorf("failed to create runtime directory: %w", err)
 	}
 	if err := os.WriteFile(filepath.Join(runtimePath, "seed"), []byte(seed), 0o400); err != nil {
+		_ = os.RemoveAll(runtimePath)
 		return nil, fmt.Errorf("failed to write session seed: %w", err)
 	}
 
@@ -200,6 +205,10 @@ func (sm *SessionManager) StartSessionWithID(challengeID, sessionID, userID stri
 	}
 	vmManager := vm.NewQEMUManager(cfg, runtimePath)
 	if err := vmManager.Start(); err != nil {
+		_ = vmManager.Stop()
+		if cleanupErr := os.RemoveAll(runtimePath); cleanupErr != nil {
+			log.Printf("failed to clean failed session %s: %v", sessionID, cleanupErr)
+		}
 		return nil, fmt.Errorf("failed to start vm: %w", err)
 	}
 
@@ -363,6 +372,9 @@ func (sm *SessionManager) HandleVMInput(sessionID, input string) error {
 	}
 	if record.session.Status != storage.SessionStatusActive {
 		return ErrSessionClosed
+	}
+	if record.vmManager == nil {
+		return fmt.Errorf("VM is unavailable; start a new session")
 	}
 	sm.trackCommand(record, input)
 	_, err = record.vmManager.SendInput(input)

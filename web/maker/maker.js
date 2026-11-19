@@ -1,4 +1,6 @@
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+  await window.vmrunnerAuth.ready;
+  if (!window.vmrunnerAuth.user) return;
   const ctfList = document.getElementById('challenges-list');
   const addBtn = document.getElementById('add-challenge-btn');
   const saveBtn = document.getElementById('save-ctf-btn');
@@ -16,16 +18,11 @@ document.addEventListener('DOMContentLoaded', () => {
   let existingCTF = null;
 
   function getUser() {
-    return JSON.parse(localStorage.getItem('vmrunner_user') || '{}');
+    return (window.vmrunnerAuth.user || {});
   }
 
   function authHeaders(extra = {}) {
-    const user = getUser();
-    return {
-      ...extra,
-      'X-VMRunner-User': user.username || '',
-      'X-VMRunner-Role': user.role || ''
-    };
+    return extra;
   }
 
   function canEditCTF(ctf) {
@@ -144,8 +141,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!editID || !telemetrySection) return;
     try {
       const [scoresResp, telemetryResp] = await Promise.all([
-        fetch(`${APP_URL}/api/ctfs/${encodeURIComponent(editID)}/scores`, { headers: authHeaders() }),
-        fetch(`${APP_URL}/api/ctfs/${encodeURIComponent(editID)}/telemetry`, { headers: authHeaders() })
+        window.vmrunnerAuth.fetch(`${APP_URL}/api/ctfs/${encodeURIComponent(editID)}/scores`, { headers: authHeaders() }),
+        window.vmrunnerAuth.fetch(`${APP_URL}/api/ctfs/${encodeURIComponent(editID)}/telemetry`, { headers: authHeaders() })
       ]);
 
       if (scoresResp.ok) {
@@ -190,7 +187,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   async function saveCTF() {
-    const user = JSON.parse(localStorage.getItem('vmrunner_user') || '{}');
+    const user = (window.vmrunnerAuth.user || {});
     const ctfTitle = document.getElementById('ctf-title').value.trim();
     if (!ctfTitle) throw new Error('CTF name is required.');
 
@@ -211,7 +208,7 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       saveBtn.disabled = true;
       saveBtn.textContent = editID ? 'Saving changes...' : 'Saving...';
-      const resp = await fetch(editID ? `${APP_URL}/api/ctfs/${encodeURIComponent(editID)}` : `${APP_URL}/api/ctfs`, {
+      const resp = await window.vmrunnerAuth.fetch(editID ? `${APP_URL}/api/ctfs/${encodeURIComponent(editID)}` : `${APP_URL}/api/ctfs`, {
         method: editID ? 'PUT' : 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(ctf)
@@ -245,7 +242,7 @@ document.addEventListener('DOMContentLoaded', () => {
     uploadStatus.textContent = `Uploading ${file.name}...`;
     const form = new FormData();
     form.append('image', file);
-    const resp = await fetch(`${APP_URL}/api/uploads/qcow2`, {
+    const resp = await window.vmrunnerAuth.fetch(`${APP_URL}/api/uploads/qcow2`, {
       method: 'POST',
       headers: authHeaders(),
       body: form
@@ -270,7 +267,7 @@ document.addEventListener('DOMContentLoaded', () => {
     saveBtn.textContent = 'Save Changes';
     uploadInput.required = false;
 
-    const resp = await fetch(`${APP_URL}/api/ctfs/${encodeURIComponent(editID)}`, { headers: authHeaders() });
+    const resp = await window.vmrunnerAuth.fetch(`${APP_URL}/api/ctfs/${encodeURIComponent(editID)}`, { headers: authHeaders() });
     if (!resp.ok) throw new Error('Failed to load CTF for editing.');
     existingCTF = await resp.json();
     if (!canEditCTF(existingCTF)) {

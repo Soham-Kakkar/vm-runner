@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>VM Runner - Interactive CTF Platform</title>
   <link rel="stylesheet" href="../styles.css">
+  <script src="/auth.js"></script>
 </head>
 <body class="landing-shell">
   <header style="padding: 24px 40px; border-bottom: 1px solid var(--border-default); display: flex; justify-content: space-between; align-items: center; background: var(--bg-sidebar); position: sticky; top: 0; z-index: 10;">
@@ -62,9 +63,9 @@
   </main>
 
   <script>
-    if (localStorage.getItem('vmrunner_user')) {
-      window.location.href = '/';
-    }
+    window.vmrunnerAuth.ready.then(user => {
+      if (user) window.location.replace('/');
+    });
   </script>
 </body>
 </html>
