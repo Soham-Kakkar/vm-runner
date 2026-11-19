@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -214,18 +215,6 @@ func (s *FileStore) GenerateUniqueCTFID(title string) (string, error) {
 	return "", fmt.Errorf("failed to generate unique ctf id")
 }
 
-func MakeChallengeID(questionNo int, title string) string {
-	prefix := "q"
-	if questionNo > 0 {
-		prefix = fmt.Sprintf("q%d", questionNo)
-	}
-	slug := Slugify(title)
-	if slug == "" || slug == "ctf" {
-		return prefix
-	}
-	return prefix + "-" + slug
-}
-
 func (s *FileStore) SaveUploadedQCOW2(src io.Reader, originalName string) (string, error) {
 	if !strings.EqualFold(filepath.Ext(originalName), ".qcow2") {
 		return "", fmt.Errorf("uploaded image must be a .qcow2 file")
@@ -288,7 +277,9 @@ func NormalizeMakerVMConfig(cfg VMConfig) (VMConfig, error) {
 	}, nil
 }
 
-func NormalizeChallengeForMaker(challenge Challenge, ctfVMConfig VMConfig) Challenge {
+var ErrChallengeIDGeneration = errors.New("failed to generate question id")
+
+func NormalizeChallengeForMaker(challenge Challenge, ctfVMConfig VMConfig) (Challenge, error) {
 	challenge.ID = strings.TrimSpace(challenge.ID)
 	challenge.Title = strings.TrimSpace(challenge.Title)
 	challenge.Description = strings.TrimSpace(challenge.Description)
@@ -309,10 +300,14 @@ func NormalizeChallengeForMaker(challenge Challenge, ctfVMConfig VMConfig) Chall
 		challenge.QuestionNo = 1
 	}
 	if challenge.ID == "" {
-		challenge.ID = MakeChallengeID(challenge.QuestionNo, challenge.Title)
+		id, err := uuid.NewRandom()
+		if err != nil {
+			return Challenge{}, fmt.Errorf("%w: %v", ErrChallengeIDGeneration, err)
+		}
+		challenge.ID = "q_" + id.String()
 	}
 	challenge.VMConfig = ctfVMConfig
-	return challenge
+	return challenge, nil
 }
 
 func MarshalIndentNoEscape(v any) ([]byte, error) {

@@ -2,11 +2,14 @@ package storage
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 func TestGenerateUniqueCTFID(t *testing.T) {
@@ -57,15 +60,24 @@ func TestSaveUploadedQCOW2RejectsInvalidImage(t *testing.T) {
 }
 
 func TestNormalizeChallengeForMakerGeneratesQuestionID(t *testing.T) {
-	challenge := NormalizeChallengeForMaker(Challenge{
+	challenge, err := NormalizeChallengeForMaker(Challenge{
 		Title:      "Find Root Flag",
 		Validator:  ChallengeValidatorHMAC,
 		Template:   "flag{<hmac>}",
 		QuestionNo: 3,
 	}, VMConfig{ImagePath: "base.qcow2"})
 
-	if challenge.ID != "q3-find-root-flag" {
-		t.Fatalf("generated challenge id = %q, want q3-find-root-flag", challenge.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(challenge.ID, "q_") {
+		t.Fatalf("invalid question id: %q", challenge.ID)
+	}
+	if _, err := uuid.Parse(strings.TrimPrefix(challenge.ID, "q_")); err != nil {
+		t.Fatal(err)
+	}
+	if challenge.QuestionNo != 3 {
+		t.Fatal("ID generation changed the flag question number")
 	}
 }
 
@@ -99,5 +111,43 @@ func TestCreateCTFPreservesFlagTemplateAngles(t *testing.T) {
 	}
 	if strings.Contains(text, `\u003c`) || strings.Contains(text, `\u003e`) {
 		t.Fatalf("ctf json contains escaped angle brackets: %s", text)
+	}
+}
+
+func TestGeneratedQuestionIDsAreIndependentAndStable(t *testing.T) {
+	input := Challenge{Title: "Same title", QuestionNo: 1, Validator: ChallengeValidatorHMAC}
+	first, err := NormalizeChallengeForMaker(input, VMConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := NormalizeChallengeForMaker(input, VMConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID == second.ID {
+		t.Fatal("identical question numbers and titles generated duplicate IDs")
+	}
+	first.Title = "Renamed"
+	first.QuestionNo = 2
+	edited, err := NormalizeChallengeForMaker(first, VMConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edited.ID != first.ID {
+		t.Fatal("editing regenerated the question ID")
+	}
+}
+
+type failingRandomReader struct{}
+
+func (failingRandomReader) Read([]byte) (int, error) {
+	return 0, errors.New("random source unavailable")
+}
+
+func TestQuestionIDGenerationFailureReturnsError(t *testing.T) {
+	uuid.SetRand(failingRandomReader{})
+	defer uuid.SetRand(nil)
+	if _, err := NormalizeChallengeForMaker(Challenge{Title: "Test"}, VMConfig{}); !errors.Is(err, ErrChallengeIDGeneration) {
+		t.Fatalf("generation failure: %v", err)
 	}
 }

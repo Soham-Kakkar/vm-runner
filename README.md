@@ -29,6 +29,8 @@ VM Runner is a Go-based CTF session platform for launching QEMU-backed challenge
 - **Storage:** JSON-backed CTF/challenge configs under `data/ctfs/`.
 - **Virtualization:** QEMU with optional KVM acceleration and per-session overlays.
 
+New questions receive server-generated UUID-based IDs, preserved during edits.
+
 ## 🛠️ Getting Started
 
 ### Prerequisites
