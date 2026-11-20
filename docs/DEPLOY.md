@@ -14,6 +14,19 @@ For local HTTP, set cookie security to `false` and origin to `http://localhost:8
 For admin access, register, stop the server, set the account's `role` to `admin`
 in the data directory's `users.json`, then restart.
 
+## Request limits
+
+Per IP: API requests and console handshakes default to 120/minute (burst 30),
+login/registration share 10/minute (burst 5), and VM launch requests use 6/minute
+(burst 2). Excess requests return `429` with `Retry-After`; health checks and
+static files are exempt. Rates refill continuously, rather than resetting each
+minute. Configure the `*_RATE_LIMIT_*` settings in `.env.example` through `.env`.
+Limits are in memory per server process and reset on restart.
+
+Behind a reverse proxy, set `VMRUNNER_TRUSTED_PROXIES` to its CIDRs (for example,
+`127.0.0.1/32,::1/128` for a local proxy). Only those peers may supply client IPs
+through `X-Forwarded-For`; otherwise the direct peer IP is used.
+
 ## VM launch failures
 
 If `qemu-img` cannot create an overlay, the requested launch is cancelled.

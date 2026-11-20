@@ -46,7 +46,7 @@ func main() {
 	fs := http.FileServer(http.Dir("./web"))
 	mux.Handle("/", fs)
 	log.Println("Starting server on :8080")
-	if err := http.ListenAndServe(":8080", mux); err != nil {
+	if err := http.ListenAndServe(":8080", handler.NewRequestLimiter().Middleware(mux)); err != nil {
 		log.Fatal(err)
 	}
 }
