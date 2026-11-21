@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -29,6 +30,8 @@ type QEMUManager struct {
 	ErrorChan   chan error
 	stopChan    chan struct{}
 	stopOnce    sync.Once
+	done        chan struct{}
+	exitErr     error
 	wg          sync.WaitGroup
 	VNCPort     int
 	logFile     *os.File
@@ -42,6 +45,7 @@ func NewQEMUManager(config storage.VMConfig, runtimeDir string) *QEMUManager {
 		OutputChan: make(chan []byte, 1024),
 		ErrorChan:  make(chan error, 1),
 		stopChan:   make(chan struct{}),
+		done:       make(chan struct{}),
 	}
 }
 
@@ -131,54 +135,35 @@ func (qm *QEMUManager) Start() error {
 	qm.wg.Add(1)
 	go qm.streamOutput(qm.PTY)
 
-	// Monitor process exit. Make a channel to observe an early exit so callers
-	// can treat immediate failures as start errors.
-	exitChan := make(chan error, 1)
+	// Broadcast process completion: startup checks and session accounting must
+	// observe the same exit rather than compete for a single channel value.
 	go func() {
-		err := qm.Cmd.Wait()
-		exitChan <- err
+		qm.exitErr = qm.Cmd.Wait()
+		close(qm.done)
+		_ = qm.PTY.Close()
 	}()
-
-	// Background goroutine to close channels once streamOutput finishes and
-	// report any process error to ErrorChan.
 	go func() {
+		<-qm.done
 		qm.wg.Wait()
 		close(qm.OutputChan)
-		err := <-exitChan
-		if err != nil {
-			// Try to include the last few lines of qemu.log to aid debugging.
-			var tail []byte
-			if qm.logFile != nil {
-				_ = qm.logFile.Close()
-				if data, readErr := os.ReadFile(filepath.Join(qm.RuntimeDir, "qemu.log")); readErr == nil {
-					if len(data) > 4096 {
-						tail = data[len(data)-4096:]
-					} else {
-						tail = data
-					}
-				}
-			}
-			if len(tail) > 0 {
-				qm.ErrorChan <- fmt.Errorf("vm process exited with error: %w; qemu.log tail:\n% s", err, string(tail))
-			} else {
-				qm.ErrorChan <- fmt.Errorf("vm process exited with error: %w", err)
+		if qm.logFile != nil {
+			_ = qm.logFile.Close()
+		}
+		if qm.exitErr != nil {
+			select {
+			case qm.ErrorChan <- fmt.Errorf("VM process exited: %w", qm.exitErr):
+			default:
 			}
 		}
 		close(qm.ErrorChan)
 	}()
-
-	// Allow a short grace period for QEMU to fail early. If it exits quickly
-	// we surface the error synchronously so the HTTP handler won't return 201.
 	select {
-	case err := <-exitChan:
-		if err != nil {
-			log.Printf("qemu exited immediately: %v", err)
-			return fmt.Errorf("qemu exited immediately: %w", err)
+	case <-qm.done:
+		if qm.exitErr != nil {
+			return fmt.Errorf("qemu exited immediately: %w", qm.exitErr)
 		}
-		log.Printf("qemu exited immediately without error")
 		return fmt.Errorf("qemu exited immediately")
 	case <-time.After(300 * time.Millisecond):
-		// started successfully (or at least survived initial window)
 	}
 
 	log.Printf("qemu pid %d started", qm.Cmd.Process.Pid)
@@ -187,23 +172,28 @@ func (qm *QEMUManager) Start() error {
 
 // Stop terminates the QEMU VM.
 func (qm *QEMUManager) Stop() error {
-	qm.stopOnce.Do(func() {
-		close(qm.stopChan)
-	})
+	qm.stopOnce.Do(func() { close(qm.stopChan) })
 	if qm.PTY != nil {
 		_ = qm.PTY.Close()
 	}
-	if qm.Cmd != nil && qm.Cmd.Process != nil {
-		if err := qm.Cmd.Process.Kill(); err != nil {
-			// Treat already finished processes as non-errors.
-			if errors.Is(err, os.ErrProcessDone) {
-				return nil
-			}
-			return err
-		}
+	if qm.Cmd == nil || qm.Cmd.Process == nil {
+		return nil
 	}
-	return nil
+	if err := qm.Cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		return err
+	}
+	select {
+	case <-qm.done:
+		return nil
+	case <-time.After(5 * time.Second):
+		return fmt.Errorf("timed out waiting for VM process to stop")
+	}
 }
+
+func (qm *QEMUManager) Done() <-chan struct{} { return qm.done }
+func (qm *QEMUManager) Output() <-chan []byte { return qm.OutputChan }
+func (qm *QEMUManager) Errors() <-chan error  { return qm.ErrorChan }
+func (qm *QEMUManager) GetVNCPort() int       { return qm.VNCPort }
 
 // SendInput sends a string to the VM's standard input.
 func (qm *QEMUManager) SendInput(input string) (int, error) {
@@ -239,6 +229,8 @@ func (qm *QEMUManager) streamOutput(reader io.Reader) {
 			case qm.OutputChan <- out:
 			case <-qm.stopChan:
 				return
+			case <-qm.done:
+				return
 			}
 			// Also write a copy to the persistent qemu log file when available.
 			if qm.logFile != nil {
@@ -249,7 +241,10 @@ func (qm *QEMUManager) streamOutput(reader io.Reader) {
 			if err == io.EOF {
 				return
 			}
-			qm.ErrorChan <- err
+			select {
+			case qm.ErrorChan <- err:
+			default:
+			}
 			return
 		}
 	}
@@ -266,7 +261,9 @@ func (qm *QEMUManager) createOverlay() error {
 	if err != nil {
 		return fmt.Errorf("resolve backing image: %w", err)
 	}
-	cmd := exec.Command("qemu-img", "create", "-f", "qcow2", "-b", backingPath, "-F", qm.driveFormat(), qm.overlayPath)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "qemu-img", "create", "-f", "qcow2", "-b", backingPath, "-F", qm.driveFormat(), qm.overlayPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("qemu-img: %w: %s", err, strings.TrimSpace(string(output)))
 	}

@@ -676,3 +676,6 @@ func (s *FileStore) AuthenticateUser(username, password string) (*User, error) {
 	}
 	return nil, ErrInvalidCredentials
 }
+
+// RuntimePath is the runtime directory under this store's configured data root.
+func (s *FileStore) RuntimePath() string { return filepath.Join(s.basePath, "runtime") }

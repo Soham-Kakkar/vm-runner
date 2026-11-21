@@ -23,6 +23,7 @@ func TestSwitchSessionChallengeReusesVMForSameCTF(t *testing.T) {
 	}
 
 	sm := NewSessionManager(store, nil)
+	t.Cleanup(sm.Close)
 	sm.sessions = make(map[string]*sessionRecord)
 	sm.runtimeBase = filepath.Join(t.TempDir(), "runtime")
 	if err := os.MkdirAll(filepath.Join(sm.runtimeBase, "session-1"), 0o755); err != nil {

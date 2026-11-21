@@ -191,7 +191,7 @@ func TestWebSocketAuthenticationAndOwnership(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	path := filepath.Join("data", "runtime", "session-1")
+	path := filepath.Join(store.RuntimePath(), "session-1")
 	if err := os.MkdirAll(path, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -200,6 +200,7 @@ func TestWebSocketAuthenticationAndOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	sm := service.NewSessionManager(store, nil)
+	t.Cleanup(sm.Close)
 	h := NewWebSocketHandler(sm, a)
 	for _, endpoint := range []struct {
 		serve func(http.ResponseWriter, *http.Request)
@@ -233,8 +234,9 @@ func TestWebSocketAuthenticationAndOwnership(t *testing.T) {
 	token, _ := a.issue("alice")
 	req := httptest.NewRequest("GET", "/ws/session/session-1", nil)
 	req.AddCookie(&http.Cookie{Name: authCookie, Value: token})
-	if _, ok := h.authorize(httptest.NewRecorder(), req, "session-1"); !ok {
-		t.Fatal("owner rejected")
+	rr := httptest.NewRecorder()
+	if _, ok := h.authorize(rr, req, "session-1"); ok || rr.Code != 409 {
+		t.Fatal("recovered metadata must not authorize a nonexistent VM")
 	}
 }
 
@@ -250,6 +252,7 @@ func TestOverlayLaunchFailureReturns503AndServerKeepsServing(t *testing.T) {
 		t.Fatal(err)
 	}
 	sm := service.NewSessionManager(store, nil)
+	t.Cleanup(sm.Close)
 	sid := "d3d0d95a-437e-4890-b9d0-171617147531"
 	req := httptest.NewRequest("POST", "/api/sessions", strings.NewReader(`{"challenge_id":"question","session_id":"`+sid+`"}`))
 	h := authenticatedTestHandler(t, store, "alice", "user", req)
@@ -267,7 +270,7 @@ func TestOverlayLaunchFailureReturns503AndServerKeepsServing(t *testing.T) {
 	if _, err := sm.GetSession(sid); err != service.ErrSessionNotFound {
 		t.Fatalf("failed launch registered a session: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join("data", "runtime", sid)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(store.RuntimePath(), sid)); !os.IsNotExist(err) {
 		t.Fatal("failed session runtime was not removed")
 	}
 	rr = httptest.NewRecorder()

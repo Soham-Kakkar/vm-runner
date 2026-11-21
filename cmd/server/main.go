@@ -2,12 +2,17 @@ package main
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 
 	handler "vm-runner/internal/handlers"
 	"vm-runner/internal/service"
@@ -45,10 +50,27 @@ func main() {
 
 	fs := http.FileServer(http.Dir("./web"))
 	mux.Handle("/", fs)
+	server := &http.Server{Addr: ":8080", Handler: handler.NewRequestLimiter().Middleware(mux)}
+	signals, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	shutdownDone := make(chan struct{})
+	go func() {
+		<-signals.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(ctx); err != nil {
+			log.Printf("HTTP shutdown: %v", err)
+		}
+		sessionManager.Close()
+		close(shutdownDone)
+	}()
 	log.Println("Starting server on :8080")
-	if err := http.ListenAndServe(":8080", handler.NewRequestLimiter().Middleware(mux)); err != nil {
-		log.Fatal(err)
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Printf("HTTP server stopped: %v", err)
+		sessionManager.Close()
+		return
 	}
+	<-shutdownDone
 }
 
 func loadDotEnv(path string) {

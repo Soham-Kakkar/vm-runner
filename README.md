@@ -98,5 +98,5 @@ as a writable fallback.
 
 - [ ] **Networking Isolation:** Implement Tap/Bridge networking with firewall rules to isolate guest VMs from each other and the host network.
 - [x] **User Authentication:** JWT cookie authentication, hashed passwords, and server-side role checks.
-- [ ] **Resource Quotas:** Fine-grained CPU and memory limiting per challenge session.
+- [x] **Resource Quotas:** Fine-grained CPU and memory limiting per challenge session.
 - [ ] **Advanced Guest Integration:** Automated resolution resizing based on browser viewport dimensions using SPICE guest agents.

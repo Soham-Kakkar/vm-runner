@@ -452,7 +452,7 @@ func (h *HTTPHandler) handleSessions(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		h.handleCreateSession(w, r, user)
 	case http.MethodGet:
-		active := h.sessionManager.GetActiveSession()
+		active := h.sessionManager.GetActiveSessionForUser(user.Username)
 		if active == nil || (active.UserID != user.Username && !isAdmin(user)) {
 			writeJSON(w, http.StatusOK, nil)
 			return
@@ -563,6 +563,9 @@ func (h *HTTPHandler) handleCreateSession(w http.ResponseWriter, r *http.Request
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
+		if writeResourceLimitError(w, err) {
+			return
+		}
 		log.Printf("session launch failed: %v", err)
 		http.Error(w, "unable to start the VM; please try again or contact the administrator", http.StatusServiceUnavailable)
 		return
@@ -607,7 +610,7 @@ func (h *HTTPHandler) handleGetActiveSession(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	active := h.sessionManager.GetActiveSession()
+	active := h.sessionManager.GetActiveSessionForUser(user.Username)
 	if active == nil || (active.UserID != user.Username && !isAdmin(user)) {
 		writeJSON(w, http.StatusOK, nil)
 		return
@@ -638,7 +641,8 @@ func (h *HTTPHandler) handleStopSession(w http.ResponseWriter, r *http.Request, 
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		log.Printf("failed to stop VM %s: %v", sessionID, err)
+		http.Error(w, "Unable to stop the VM yet; please try again.", http.StatusServiceUnavailable)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "stopped"})
@@ -842,4 +846,19 @@ func filterCTFsForUser(ctfs []storage.CTF, user *storage.User) []storage.CTF {
 	}
 	sort.SliceStable(filtered, func(i, j int) bool { return filtered[i].CreatedAt.After(filtered[j].CreatedAt) })
 	return filtered
+}
+
+func writeResourceLimitError(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, service.ErrUserSessionLimit):
+		http.Error(w, "Your VM session limit has been reached. Stop an existing session before starting another.", http.StatusConflict)
+	case errors.Is(err, service.ErrCapacityUnavailable):
+		w.Header().Set("Retry-After", "30")
+		http.Error(w, "VM capacity is currently full. Please try again shortly.", http.StatusServiceUnavailable)
+	case errors.Is(err, service.ErrVMResourceLimit):
+		http.Error(w, "This VM exceeds the server's resource limits. Contact the builder.", http.StatusBadRequest)
+	default:
+		return false
+	}
+	return true
 }

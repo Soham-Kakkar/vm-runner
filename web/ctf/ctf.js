@@ -320,14 +320,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   async function stopSession() {
     if (!currentSession) return;
-    await stopCurrentSession();
+    try {
+      await stopCurrentSession();
+    } catch (err) {
+      showToast(err.message || 'Unable to stop the VM. Please try again.', 'error');
+      return;
+    }
     document.getElementById('session-view').classList.add('hidden');
     document.getElementById('no-session-msg').classList.remove('hidden');
   }
 
   async function stopCurrentSession() {
     if (!currentSession) return;
-    await window.vmrunnerAuth.fetch(`${APP_URL}/api/sessions/${currentSession.id}/stop`, { method: 'POST', headers: authHeaders() });
+    const response = await window.vmrunnerAuth.fetch(`${APP_URL}/api/sessions/${currentSession.id}/stop`, { method: 'POST', headers: authHeaders() });
+    if (!response.ok) throw new Error(await response.text() || 'Unable to stop the VM. Please try again.');
     if (ws) { try { ws.close(); } catch {} ws = null; }
     if (rfb) { try { rfb.disconnect(); } catch {} rfb = null; }
     destroyTerminal();

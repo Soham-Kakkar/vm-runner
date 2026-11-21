@@ -27,6 +27,17 @@ Behind a reverse proxy, set `VMRUNNER_TRUSTED_PROXIES` to its CIDRs (for example
 `127.0.0.1/32,::1/128` for a local proxy). Only those peers may supply client IPs
 through `X-Forwarded-For`; otherwise the direct peer IP is used.
 
+## VM quotas
+
+Defaults: one VM per user, four globally, 4096 MiB total guest RAM and four
+total vCPUs. Each VM is capped at 2048 MiB, two vCPUs, and 1800 seconds.
+Set `VMRUNNER_MAX_*` values from `.env.example` in `.env` to adjust them.
+Oversized VMs return `400`, user limits `409`, and full capacity `503` with
+`Retry-After`. Duration is capped automatically; changing questions keeps the
+original deadline. Launching VMs count, and capacity is freed after exit.
+These are per-process admission budgets for configured guest resources;
+host overhead, cgroups enforcement, and multi-server coordination are separate.
+
 ## VM launch failures
 
 If `qemu-img` cannot create an overlay, the requested launch is cancelled.

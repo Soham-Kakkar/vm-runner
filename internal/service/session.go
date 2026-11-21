@@ -27,9 +27,24 @@ var (
 	ErrChallengeMismatch = errors.New("challenge belongs to a different ctf")
 )
 
+type vmRuntime interface {
+	Stop() error
+	SendInput(string) (int, error)
+	Done() <-chan struct{}
+	Output() <-chan []byte
+	Errors() <-chan error
+	GetVNCPort() int
+}
+
 type sessionRecord struct {
+	reservation  *resourceReservation
+	vmConfig     storage.VMConfig
+	endStatus    string
+	done         chan struct{}
+	finishOnce   sync.Once
+	persistMu    sync.Mutex
 	session      *storage.Session
-	vmManager    *vm.QEMUManager
+	vmManager    vmRuntime
 	webSocket    chan<- WebSocketMessage
 	history      []byte
 	historyMu    sync.Mutex
@@ -49,6 +64,12 @@ type SessionManager struct {
 	flagFoundChan  chan<- FlagFoundEvent
 	secret         []byte
 	runtimeBase    string
+	quota          *resourceQuota
+	launchVM       func(storage.VMConfig, string) (vmRuntime, error)
+	starting       sync.WaitGroup
+	closing        bool
+	closed         chan struct{}
+	closeOnce      sync.Once
 }
 
 func NewSessionManager(challengeStore *storage.FileStore, flagFoundChan chan FlagFoundEvent) *SessionManager {
@@ -56,7 +77,7 @@ func NewSessionManager(challengeStore *storage.FileStore, flagFoundChan chan Fla
 	if len(secret) == 0 {
 		secret = []byte("dev-seed")
 	}
-	runtimeBase := filepath.Join("data", "runtime")
+	runtimeBase := challengeStore.RuntimePath()
 	_ = os.MkdirAll(runtimeBase, 0o755)
 	sm := &SessionManager{
 		sessions:       make(map[string]*sessionRecord),
@@ -64,6 +85,12 @@ func NewSessionManager(challengeStore *storage.FileStore, flagFoundChan chan Fla
 		flagFoundChan:  flagFoundChan,
 		secret:         secret,
 		runtimeBase:    runtimeBase,
+		quota:          newResourceQuota(loadResourceLimits()),
+		closed:         make(chan struct{}),
+		launchVM: func(cfg storage.VMConfig, path string) (vmRuntime, error) {
+			manager := vm.NewQEMUManager(cfg, path)
+			return manager, manager.Start()
+		},
 	}
 
 	// Load any existing session metadata from the runtime directory so UI can
@@ -117,41 +144,44 @@ func (sm *SessionManager) loadPersistedSessions() error {
 		if err := json.Unmarshal(data, &s); err != nil {
 			continue
 		}
-		// Rehydrate into in-memory map without a vmManager.
+		// Metadata cannot resume a QEMU process. Recovered sessions are stopped,
+		// so they neither look reusable nor occupy capacity after restart.
+		if s.Status == storage.SessionStatusActive {
+			now := time.Now().UTC()
+			s.Status = storage.SessionStatusStopped
+			s.StoppedAt = &now
+			_ = sm.deleteSessionFromDisk(s.ID)
+		}
 		sm.sessions[s.ID] = &sessionRecord{session: &s}
-		// Do not start monitorVM because there's no vmManager to read output from.
 	}
 	return nil
 }
 
 // inactivityWatcher closes sessions that have been idle past the inactivity threshold.
 func (sm *SessionManager) inactivityWatcher() {
-	ticker := time.NewTicker(1 * time.Minute)
+	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
-	for range ticker.C {
-		sm.mu.RLock()
-		ids := make([]string, 0, len(sm.sessions))
-		for id := range sm.sessions {
-			ids = append(ids, id)
-		}
-		sm.mu.RUnlock()
-		now := time.Now().UTC()
-		for _, id := range ids {
-			record, err := sm.getRecord(id)
-			if err != nil {
-				continue
+	for {
+		select {
+		case <-sm.closed:
+			return
+		case now := <-ticker.C:
+			sm.mu.RLock()
+			var ids []string
+			for id, record := range sm.sessions {
+				if record.session.Status != storage.SessionStatusActive {
+					continue
+				}
+				last := record.session.CreatedAt
+				if record.session.LastActivity != nil {
+					last = *record.session.LastActivity
+				}
+				if now.Sub(last) > 10*time.Minute {
+					ids = append(ids, id)
+				}
 			}
-			if record.session.Status != storage.SessionStatusActive {
-				continue
-			}
-			last := record.session.LastActivity
-			if last == nil {
-				// fall back to CreatedAt
-				t := record.session.CreatedAt
-				last = &t
-			}
-			if now.Sub(*last) > 10*time.Minute {
-				log.Printf("ending session %s due to inactivity", id)
+			sm.mu.RUnlock()
+			for _, id := range ids {
 				_ = sm.EndSession(id)
 			}
 		}
@@ -170,115 +200,190 @@ func (sm *SessionManager) StartSessionWithID(challengeID, sessionID, userID stri
 		return nil, fmt.Errorf("failed to get challenge: %w", err)
 	}
 	if sessionID == "" {
-		sessionID = uuid.NewString()
-	} else {
-		// If a session with this ID exists and is active, return exists error
-		sm.mu.RLock()
-		if rec, ok := sm.sessions[sessionID]; ok && rec.session != nil && rec.session.Status == storage.SessionStatusActive {
-			sm.mu.RUnlock()
-			return nil, ErrSessionExists
+		id, err := uuid.NewRandom()
+		if err != nil {
+			return nil, fmt.Errorf("generate session id: %w", err)
 		}
-		sm.mu.RUnlock()
+		sessionID = id.String()
 	}
-	// IDs become directory names; reject paths before touching disk.
 	if _, err := uuid.Parse(sessionID); err != nil {
 		return nil, fmt.Errorf("session id must be a UUID")
 	}
-	seed := sm.deriveSeed(sessionID)
-	runtimePath := filepath.Join(sm.runtimeBase, sessionID)
-	if err := os.Mkdir(runtimePath, 0o755); err != nil {
-		return nil, fmt.Errorf("failed to create runtime directory: %w", err)
-	}
-	if err := os.WriteFile(filepath.Join(runtimePath, "seed"), []byte(seed), 0o400); err != nil {
-		_ = os.RemoveAll(runtimePath)
-		return nil, fmt.Errorf("failed to write session seed: %w", err)
-	}
-
-	// Prefer the CTF-level VMConfig when the challenge does not specify its own image.
 	cfg := challenge.VMConfig
 	if cfg.ImagePath == "" {
-		if ctf, err := sm.challengeStore.GetCTF(challenge.CTFID); err == nil {
-			if ctf.VMConfig.ImagePath != "" {
-				cfg = ctf.VMConfig
+		if ctf, err := sm.challengeStore.GetCTF(challenge.CTFID); err == nil && ctf.VMConfig.ImagePath != "" {
+			cfg = ctf.VMConfig
+		}
+	}
+	cfg, err = sm.quota.limits.vmConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	sm.mu.Lock()
+	if sm.closing {
+		sm.mu.Unlock()
+		return nil, ErrCapacityUnavailable
+	}
+	sm.starting.Add(1)
+	sm.mu.Unlock()
+	defer sm.starting.Done()
+	reservation, err := sm.quota.reserve(sessionID, userID, cfg)
+	if err != nil {
+		return nil, err
+	}
+	runtimePath := filepath.Join(sm.runtimeBase, sessionID)
+	var manager vmRuntime
+	committed, created := false, false
+	cleanup := func() {
+		if created {
+			if err := os.RemoveAll(runtimePath); err != nil {
+				log.Printf("failed to clean runtime %s: %v", sessionID, err)
 			}
 		}
+		reservation.release()
 	}
-	vmManager := vm.NewQEMUManager(cfg, runtimePath)
-	if err := vmManager.Start(); err != nil {
-		_ = vmManager.Stop()
-		if cleanupErr := os.RemoveAll(runtimePath); cleanupErr != nil {
-			log.Printf("failed to clean failed session %s: %v", sessionID, cleanupErr)
+	defer func() {
+		if committed {
+			return
 		}
-		return nil, fmt.Errorf("failed to start vm: %w", err)
+		if manager != nil {
+			if err := manager.Stop(); err != nil {
+				log.Printf("failed to stop incomplete VM %s: %v", sessionID, err)
+				// Retain capacity until the process really exits, even if stopping times out.
+				go func() { <-manager.Done(); cleanup() }()
+				return
+			}
+		}
+		cleanup()
+	}()
+	if err := os.Mkdir(runtimePath, 0o755); err != nil {
+		return nil, fmt.Errorf("create runtime directory: %w", err)
 	}
-
+	created = true
+	seed := sm.deriveSeed(sessionID)
+	if err := os.WriteFile(filepath.Join(runtimePath, "seed"), []byte(seed), 0o400); err != nil {
+		return nil, fmt.Errorf("write session seed: %w", err)
+	}
+	manager, err = sm.launchVM(cfg, runtimePath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to start VM: %w", err)
+	}
 	now := time.Now().UTC()
 	expiresAt := now.Add(time.Duration(cfg.TimeoutSeconds) * time.Second)
-	if cfg.TimeoutSeconds <= 0 {
-		expiresAt = now.Add(30 * time.Minute)
-	}
-
-	session := &storage.Session{
-		ID:           sessionID,
-		ChallengeID:  challenge.ID,
-		UserID:       userID,
-		RuntimePath:  runtimePath,
-		Seed:         seed,
-		CreatedAt:    now,
-		LastActivity: &now,
-		ExpiresAt:    expiresAt,
-		Status:       storage.SessionStatusActive,
-		Challenge:    challenge,
-	}
-
-	record := &sessionRecord{
-		session:   session,
-		vmManager: vmManager,
-		solvedMap: make(map[string]bool),
-	}
-
+	challenge.VMConfig = cfg
+	session := &storage.Session{ID: sessionID, ChallengeID: challenge.ID, UserID: userID, RuntimePath: runtimePath, Seed: seed, CreatedAt: now, LastActivity: &now, ExpiresAt: expiresAt, Status: storage.SessionStatusActive, Challenge: challenge}
+	record := &sessionRecord{session: session, vmManager: manager, vmConfig: cfg, reservation: reservation, done: make(chan struct{}), solvedMap: make(map[string]bool)}
 	sm.mu.Lock()
+	if sm.closing {
+		sm.mu.Unlock()
+		return nil, ErrCapacityUnavailable
+	}
 	sm.sessions[sessionID] = record
 	sm.mu.Unlock()
-
-	// Persist session metadata so it survives server restarts.
-	if err := sm.saveSessionToDisk(session); err != nil {
-		log.Printf("warning: failed to persist session %s: %v", session.ID, err)
+	committed = true
+	if err := sm.persistSession(record); err != nil {
+		log.Printf("failed to persist session %s: %v", sessionID, err)
 	}
-
+	go func() { <-manager.Done(); sm.finishSession(record) }()
 	go sm.monitorVM(sessionID)
 	go sm.expireSession(sessionID, expiresAt)
 	return sm.copySession(sessionID)
 }
 
 func (sm *SessionManager) EndSession(sessionID string) error {
+	return sm.stopSession(sessionID, storage.SessionStatusStopped)
+}
+
+func (sm *SessionManager) stopSession(sessionID, status string) error {
 	record, err := sm.getRecord(sessionID)
 	if err != nil {
 		return err
 	}
-
 	sm.mu.Lock()
-	defer sm.mu.Unlock()
-	if record.session.Status != storage.SessionStatusActive {
+	if record.session.Status != storage.SessionStatusActive || record.endStatus != "" {
+		sm.mu.Unlock()
 		return ErrSessionClosed
 	}
+	record.endStatus = status
+	sm.mu.Unlock()
 	if record.vmManager != nil {
 		if err := record.vmManager.Stop(); err != nil {
-			log.Printf("warning: failed to stop vm for session %s: %v", sessionID, err)
+			sm.mu.Lock()
+			record.endStatus = ""
+			sm.mu.Unlock()
+			return err
 		}
-	} else {
-		log.Printf("no vmManager for session %s; marking stopped", sessionID)
 	}
-	now := time.Now().UTC()
-	record.session.Status = storage.SessionStatusStopped
-	record.session.StoppedAt = &now
-	record.webSocket = nil
-
-	// Remove persisted session metadata
-	if err := sm.deleteSessionFromDisk(sessionID); err != nil {
-		log.Printf("warning: failed to delete session file for %s: %v", sessionID, err)
-	}
+	sm.finishSession(record)
 	return nil
+}
+
+func (sm *SessionManager) finishSession(record *sessionRecord) {
+	record.finishOnce.Do(func() {
+		sm.mu.Lock()
+		status := record.endStatus
+		unexpected := status == ""
+		if status == "" {
+			status = storage.SessionStatusStopped
+		}
+		now := time.Now().UTC()
+		record.session.Status = status
+		record.session.StoppedAt = &now
+		sm.mu.Unlock()
+		record.reservation.release()
+		if unexpected {
+			sm.signalSessionError(record, "VM stopped unexpectedly. You can start a new session.")
+		}
+		record.historyMu.Lock()
+		record.webSocket = nil
+		record.historyMu.Unlock()
+		record.persistMu.Lock()
+		if err := sm.deleteSessionFromDisk(record.session.ID); err != nil {
+			log.Printf("failed to delete session %s: %v", record.session.ID, err)
+		}
+		record.persistMu.Unlock()
+		if record.done != nil {
+			close(record.done)
+		}
+	})
+}
+
+// Persist a snapshot only while active, serialized against final metadata removal.
+func (sm *SessionManager) persistSession(record *sessionRecord) error {
+	record.persistMu.Lock()
+	defer record.persistMu.Unlock()
+	sm.mu.RLock()
+	active := record.session.Status == storage.SessionStatusActive && record.endStatus == ""
+	snapshot := *record.session
+	snapshot.Submissions = append([]storage.Submission(nil), record.session.Submissions...)
+	sm.mu.RUnlock()
+	if !active {
+		return nil
+	}
+	return sm.saveSessionToDisk(&snapshot)
+}
+
+func (sm *SessionManager) Close() {
+	sm.closeOnce.Do(func() {
+		sm.mu.Lock()
+		sm.closing = true
+		sm.mu.Unlock()
+		close(sm.closed)
+		sm.starting.Wait()
+		sm.mu.RLock()
+		var ids []string
+		for id, record := range sm.sessions {
+			if record.session.Status == storage.SessionStatusActive {
+				ids = append(ids, id)
+			}
+		}
+		sm.mu.RUnlock()
+		for _, id := range ids {
+			if err := sm.EndSession(id); err != nil && !errors.Is(err, ErrSessionClosed) {
+				log.Printf("failed to stop session %s on shutdown: %v", id, err)
+			}
+		}
+	})
 }
 
 func (sm *SessionManager) GetSession(sessionID string) (*storage.Session, error) {
@@ -294,7 +399,9 @@ func (sm *SessionManager) SwitchSessionChallenge(sessionID, challengeID string) 
 	if err != nil {
 		return nil, err
 	}
-	if record.session.Status != storage.SessionStatusActive {
+	sm.mu.Lock()
+	if record.session.Status != storage.SessionStatusActive || record.endStatus != "" || !record.session.ExpiresAt.After(time.Now()) {
+		sm.mu.Unlock()
 		return nil, ErrSessionClosed
 	}
 
@@ -302,40 +409,42 @@ func (sm *SessionManager) SwitchSessionChallenge(sessionID, challengeID string) 
 	if currentCTFID == "" {
 		current, err := sm.challengeStore.GetChallenge(record.session.ChallengeID)
 		if err != nil {
+			sm.mu.Unlock()
 			return nil, fmt.Errorf("failed to get current challenge: %w", err)
 		}
 		currentCTFID = current.CTFID
 	}
 	if challenge.CTFID != currentCTFID {
+		sm.mu.Unlock()
 		return nil, ErrChallengeMismatch
 	}
 
 	now := time.Now().UTC()
-	sm.mu.Lock()
+	if record.vmManager != nil {
+		challenge.VMConfig = record.vmConfig
+	}
 	record.session.ChallengeID = challenge.ID
 	record.session.Challenge = challenge
 	record.session.LastActivity = &now
-	if record.session.ExpiresAt.Before(now) {
-		record.session.ExpiresAt = now.Add(30 * time.Minute)
-	}
 	record.outputBuffer.Reset()
 	sm.mu.Unlock()
 
-	if err := sm.saveSessionToDisk(record.session); err != nil {
+	if err := sm.persistSession(record); err != nil {
 		log.Printf("warning: failed to persist challenge switch for session %s: %v", sessionID, err)
 	}
 	return sm.copySession(sessionID)
 }
 
-func (sm *SessionManager) GetActiveSession() *storage.Session {
+func (sm *SessionManager) GetActiveSessionForUser(userID string) *storage.Session {
 	sm.mu.RLock()
 	defer sm.mu.RUnlock()
 	var latest *storage.Session
 	for _, record := range sm.sessions {
-		if record.session.Status == storage.SessionStatusActive {
+		if record.session.Status == storage.SessionStatusActive && record.session.UserID == userID && record.endStatus == "" {
 			if latest == nil || record.session.CreatedAt.After(latest.CreatedAt) {
-				copy := *record.session
-				latest = &copy
+				snapshot := *record.session
+				snapshot.Submissions = append([]storage.Submission(nil), record.session.Submissions...)
+				latest = &snapshot
 			}
 		}
 	}
@@ -347,20 +456,26 @@ func (sm *SessionManager) RegisterWebSocket(sessionID string, ws chan<- WebSocke
 	if err != nil {
 		return err
 	}
-
 	sm.mu.Lock()
-	record.webSocket = ws
-	log.Printf("websocket registered for session %s", sessionID)
+	if record.session.Status != storage.SessionStatusActive {
+		sm.mu.Unlock()
+		return ErrSessionClosed
+	}
 	now := time.Now().UTC()
 	record.session.LastActivity = &now
-	if err := sm.saveSessionToDisk(record.session); err != nil {
-		log.Printf("warning: failed to update session last_activity for %s: %v", sessionID, err)
-	}
+	record.historyMu.Lock()
+	record.webSocket = ws
 	history := append([]byte(nil), record.history...)
+	record.historyMu.Unlock()
 	sm.mu.Unlock()
-
+	if err := sm.persistSession(record); err != nil {
+		log.Printf("failed to persist websocket activity: %v", err)
+	}
 	if len(history) > 0 {
-		ws <- WebSocketMessage{Type: "vm_output", Payload: string(history)}
+		select {
+		case ws <- WebSocketMessage{Type: "vm_output", Payload: string(history)}:
+		default:
+		}
 	}
 	return nil
 }
@@ -370,7 +485,10 @@ func (sm *SessionManager) HandleVMInput(sessionID, input string) error {
 	if err != nil {
 		return err
 	}
-	if record.session.Status != storage.SessionStatusActive {
+	sm.mu.RLock()
+	active := record.session.Status == storage.SessionStatusActive && record.endStatus == ""
+	sm.mu.RUnlock()
+	if !active {
 		return ErrSessionClosed
 	}
 	if record.vmManager == nil {
@@ -383,8 +501,10 @@ func (sm *SessionManager) HandleVMInput(sessionID, input string) error {
 		return err
 	}
 	now := time.Now().UTC()
+	sm.mu.Lock()
 	record.session.LastActivity = &now
-	if err := sm.saveSessionToDisk(record.session); err != nil {
+	sm.mu.Unlock()
+	if err := sm.persistSession(record); err != nil {
 		log.Printf("warning: failed to update session last_activity for %s: %v", sessionID, err)
 	}
 	// log.Printf("wrote %d bytes to vm for session %s", n, sessionID)
@@ -478,12 +598,14 @@ func (sm *SessionManager) monitorVM(sessionID string) {
 		}
 
 		select {
+		case <-record.vmManager.Done():
+			return
 		case <-ticker.C:
 			if batch.Len() > 0 {
 				sm.pushOutput(record, batch.String())
 				batch.Reset()
 			}
-		case outputBytes, ok := <-record.vmManager.OutputChan:
+		case outputBytes, ok := <-record.vmManager.Output():
 			if !ok {
 				if batch.Len() > 0 {
 					sm.pushOutput(record, batch.String())
@@ -497,7 +619,7 @@ func (sm *SessionManager) monitorVM(sessionID string) {
 			sm.applyTabCompletion(record, output)
 			sm.appendHistory(record, outputBytes)
 			sm.checkForFlag(record, output)
-		case err, ok := <-record.vmManager.ErrorChan:
+		case err, ok := <-record.vmManager.Errors():
 			if ok && err != nil {
 				sm.signalSessionError(record, err.Error())
 			}
@@ -508,19 +630,20 @@ func (sm *SessionManager) monitorVM(sessionID string) {
 }
 
 func (sm *SessionManager) expireSession(sessionID string, expiresAt time.Time) {
-	time.Sleep(time.Until(expiresAt))
 	record, err := sm.getRecord(sessionID)
 	if err != nil {
 		return
 	}
-	sm.mu.Lock()
-	if record.session.Status == storage.SessionStatusActive {
-		now := time.Now().UTC()
-		record.session.Status = storage.SessionStatusExpired
-		record.session.StoppedAt = &now
-		_ = record.vmManager.Stop()
+	timer := time.NewTimer(time.Until(expiresAt))
+	defer timer.Stop()
+	select {
+	case <-record.done:
+		return
+	case <-timer.C:
+		if err := sm.stopSession(sessionID, storage.SessionStatusExpired); err != nil && !errors.Is(err, ErrSessionClosed) {
+			log.Printf("failed to expire session %s: %v", sessionID, err)
+		}
 	}
-	sm.mu.Unlock()
 }
 
 func (sm *SessionManager) appendHistory(record *sessionRecord, outputBytes []byte) {
@@ -544,13 +667,18 @@ func (sm *SessionManager) pushOutput(record *sessionRecord, output string) {
 		return
 	}
 	// Send output to websocket channel and log size.
-	ws <- WebSocketMessage{Type: "vm_output", Payload: output}
+	select {
+	case ws <- WebSocketMessage{Type: "vm_output", Payload: output}:
+	default:
+	}
 	// log.Printf("pushed %d bytes of vm_output to session %s websocket", len(output), record.session.ID)
 
 	// Update last activity when we push output to a connected client.
 	now := time.Now().UTC()
+	sm.mu.Lock()
 	record.session.LastActivity = &now
-	if err := sm.saveSessionToDisk(record.session); err != nil {
+	sm.mu.Unlock()
+	if err := sm.persistSession(record); err != nil {
 		log.Printf("warning: failed to update session last_activity for %s: %v", record.session.ID, err)
 	}
 }
@@ -560,7 +688,10 @@ func (sm *SessionManager) signalSessionError(record *sessionRecord, message stri
 	ws := record.webSocket
 	record.historyMu.Unlock()
 	if ws != nil {
-		ws <- WebSocketMessage{Type: "error", Payload: message}
+		select {
+		case ws <- WebSocketMessage{Type: "error", Payload: message}:
+		default:
+		}
 	}
 }
 
@@ -790,7 +921,7 @@ func (sm *SessionManager) onSolved(record *sessionRecord, when time.Time, challe
 	}
 	sm.mu.Unlock()
 
-	if err := sm.saveSessionToDisk(record.session); err != nil {
+	if err := sm.persistSession(record); err != nil {
 		log.Printf("warning: failed to persist solved session %s: %v", record.session.ID, err)
 	}
 
@@ -822,7 +953,10 @@ func (sm *SessionManager) onSolved(record *sessionRecord, when time.Time, challe
 	ws := record.webSocket
 	record.historyMu.Unlock()
 	if ws != nil {
-		ws <- WebSocketMessage{Type: "flag_found", Payload: map[string]string{"challenge_id": challengeID}}
+		select {
+		case ws <- WebSocketMessage{Type: "flag_found", Payload: map[string]string{"challenge_id": challengeID}}:
+		default:
+		}
 	}
 	return true
 }
@@ -868,5 +1002,5 @@ func (sm *SessionManager) GetVNCPort(sessionID string) (int, error) {
 	if record.vmManager == nil {
 		return 0, nil
 	}
-	return record.vmManager.VNCPort, nil
+	return record.vmManager.GetVNCPort(), nil
 }
