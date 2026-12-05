@@ -267,7 +267,7 @@ func (h *HTTPHandler) handleCTFActions(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "ctf not accessible", http.StatusForbidden)
 				return
 			}
-			writeJSON(w, http.StatusOK, ctf)
+			writeJSON(w, http.StatusOK, ctfForUser(ctf, user))
 			return
 		case http.MethodPut, http.MethodPatch:
 			h.handleUpdateCTF(w, r, ctfID, user)
@@ -394,11 +394,21 @@ func (h *HTTPHandler) handleChallenges(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		challenges, err := h.challengeStore.ListChallenges()
+		ctfs, err := h.challengeStore.ListCTFs()
 		if err != nil {
 			http.Error(w, "failed to list challenges", http.StatusInternalServerError)
 			return
 		}
+		challenges := make([]storage.Challenge, 0)
+		for _, ctf := range filterCTFsForUser(ctfs, user) {
+			challenges = append(challenges, ctf.Challenges...)
+		}
+		sort.Slice(challenges, func(i, j int) bool {
+			if challenges[i].CTFID == challenges[j].CTFID {
+				return challenges[i].ID < challenges[j].ID
+			}
+			return challenges[i].CTFID < challenges[j].CTFID
+		})
 		writeJSON(w, http.StatusOK, challenges)
 	case http.MethodPost:
 		if !isAdmin(user) {
@@ -457,7 +467,7 @@ func (h *HTTPHandler) handleSessions(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, nil)
 			return
 		}
-		writeJSON(w, http.StatusOK, active)
+		writeJSON(w, http.StatusOK, sessionForClient(active))
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -531,12 +541,12 @@ func (h *HTTPHandler) handleCreateSession(w http.ResponseWriter, r *http.Request
 				return
 			}
 			if sameActiveChallengeSession(s, req.ChallengeID) {
-				writeJSON(w, http.StatusOK, s)
+				writeJSON(w, http.StatusOK, sessionForClient(s))
 				return
 			}
 			switched, err := h.sessionManager.SwitchSessionChallenge(req.SessionID, req.ChallengeID)
 			if err == nil {
-				writeJSON(w, http.StatusOK, switched)
+				writeJSON(w, http.StatusOK, sessionForClient(switched))
 				return
 			}
 			if errors.Is(err, service.ErrChallengeMismatch) {
@@ -557,7 +567,7 @@ func (h *HTTPHandler) handleCreateSession(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		if errors.Is(err, service.ErrSessionExists) {
 			if s, ge := h.sessionManager.GetSession(req.SessionID); ge == nil && (s.UserID == user.Username || isAdmin(user)) {
-				writeJSON(w, http.StatusOK, s)
+				writeJSON(w, http.StatusOK, sessionForClient(s))
 				return
 			}
 			http.Error(w, err.Error(), http.StatusConflict)
@@ -578,7 +588,7 @@ func (h *HTTPHandler) handleCreateSession(w http.ResponseWriter, r *http.Request
 		"status":       session.Status,
 		"ws_url":       "/ws/session/" + session.ID,
 		"vnc_url":      "/vnc/session/" + session.ID,
-		"session":      session,
+		"session":      sessionForClient(session),
 	})
 }
 
@@ -598,7 +608,7 @@ func (h *HTTPHandler) handleGetSession(w http.ResponseWriter, r *http.Request, s
 		http.Error(w, "session belongs to another user", http.StatusForbidden)
 		return
 	}
-	writeJSON(w, http.StatusOK, session)
+	writeJSON(w, http.StatusOK, sessionForClient(session))
 }
 
 func (h *HTTPHandler) handleGetActiveSession(w http.ResponseWriter, r *http.Request) {
@@ -615,7 +625,7 @@ func (h *HTTPHandler) handleGetActiveSession(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusOK, nil)
 		return
 	}
-	writeJSON(w, http.StatusOK, active)
+	writeJSON(w, http.StatusOK, sessionForClient(active))
 }
 
 func (h *HTTPHandler) handleStopSession(w http.ResponseWriter, r *http.Request, sessionID string, user *storage.User) {
@@ -841,7 +851,7 @@ func filterCTFsForUser(ctfs []storage.CTF, user *storage.User) []storage.CTF {
 	filtered := make([]storage.CTF, 0, len(ctfs))
 	for _, ctf := range ctfs {
 		if canViewCTF(user, ctf) {
-			filtered = append(filtered, ctf)
+			filtered = append(filtered, ctfForUser(ctf, user))
 		}
 	}
 	sort.SliceStable(filtered, func(i, j int) bool { return filtered[i].CreatedAt.After(filtered[j].CreatedAt) })
