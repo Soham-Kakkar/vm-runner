@@ -42,7 +42,7 @@ func TestCTFResponsesHideFlagsExceptForCreator(t *testing.T) {
 	store := storage.NewFileStore(t.TempDir())
 	for _, visibility := range []string{storage.CTFVisibilityPublic, storage.CTFVisibilityPrivate} {
 		if err := store.CreateCTF(storage.CTF{
-			ID: visibility, Maker: "builder", Visibility: visibility,
+			ID: visibility, Maker: "builder", Visibility: visibility, Status: storage.CTFStatusPublished,
 			Challenges: []storage.Challenge{{ID: visibility + "-question", Validator: storage.ChallengeValidatorStatic, Flag: "flag{" + visibility + "-secret}"}},
 		}); err != nil {
 			t.Fatal(err)
@@ -100,7 +100,7 @@ func TestSessionResponsesHideFlagsWithoutBreakingValidation(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	store := storage.NewFileStore(t.TempDir())
 	if err := store.CreateCTF(storage.CTF{
-		ID: "public", Maker: "builder", Visibility: storage.CTFVisibilityPublic,
+		ID: "public", Maker: "builder", Visibility: storage.CTFVisibilityPublic, Status: storage.CTFStatusPublished,
 		Challenges: []storage.Challenge{
 			{ID: "q1", Validator: storage.ChallengeValidatorStatic, Flag: "flag{first-secret}"},
 			{ID: "q2", Validator: storage.ChallengeValidatorStatic, Flag: "flag{second-secret}"},
@@ -120,13 +120,17 @@ func TestSessionResponsesHideFlagsWithoutBreakingValidation(t *testing.T) {
 	t.Cleanup(sm.Close)
 	mux := http.NewServeMux()
 	NewHTTPHandler(store, sm, a).RegisterRoutes(mux)
-	request := func(method, path, body string, status int) *httptest.ResponseRecorder {
+	request := func(method, path, body string, statuses ...int) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.AddCookie(&http.Cookie{Name: authCookie, Value: token})
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
-		if w.Code != status {
+		allowed := false
+		for _, status := range statuses {
+			allowed = allowed || w.Code == status
+		}
+		if !allowed {
 			t.Fatalf("%s %s: status %d: %s", method, path, w.Code, w.Body.String())
 		}
 		return w
@@ -162,4 +166,32 @@ func TestSessionResponsesHideFlagsWithoutBreakingValidation(t *testing.T) {
 			t.Fatalf("answer validation changed: %v; %s", err, w.Body.String())
 		}
 	}
+	// Availability changes must apply to an existing session, not just discovery.
+	ctf, err := store.GetCTF("public")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctf.Status = storage.CTFStatusDisabled
+	if err := store.CreateCTF(ctf); err != nil {
+		t.Fatal(err)
+	}
+	for _, question := range []string{"q2", "q1"} {
+		request("POST", "/api/sessions", `{"challenge_id":"`+question+`","session_id":"`+launched.ID+`"}`, http.StatusForbidden)
+	}
+	request("POST", "/api/sessions/"+launched.ID+"/submit-answer", `{"answer":"flag{second-secret}"}`, http.StatusForbidden)
+	request("GET", "/api/sessions/"+launched.ID, "", http.StatusForbidden)
+	for _, path := range []string{"/api/sessions", "/api/sessions/current"} {
+		// The watcher may already have stopped the VM, yielding an empty result.
+		w := request("GET", path, "", http.StatusForbidden, http.StatusOK)
+		if w.Code == http.StatusOK && strings.TrimSpace(w.Body.String()) != "null" {
+			t.Fatal("unavailable active session exposed")
+		}
+	}
+	wsRequest := httptest.NewRequest("GET", "/ws/session/"+launched.ID, nil)
+	wsRequest.AddCookie(&http.Cookie{Name: authCookie, Value: token})
+	wsResponse := httptest.NewRecorder()
+	if _, ok := NewWebSocketHandler(sm, a).authorize(wsResponse, wsRequest, launched.ID); ok || (wsResponse.Code != http.StatusForbidden && wsResponse.Code != http.StatusConflict) {
+		t.Fatalf("unavailable CTF console authorized: %d", wsResponse.Code)
+	}
+	request("POST", "/api/sessions/"+launched.ID+"/stop", "", http.StatusOK, http.StatusConflict)
 }

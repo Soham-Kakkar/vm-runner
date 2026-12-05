@@ -43,6 +43,9 @@ func (h *WebSocketHandler) authorize(w http.ResponseWriter, r *http.Request, ses
 		http.Error(w, "session is not active", http.StatusConflict)
 		return nil, false
 	}
+	if writeCTFAccessError(w, h.sessionManager.CheckSessionAccess(sessionID)) {
+		return nil, false
+	}
 	return session, true
 }
 

@@ -213,6 +213,10 @@ func (h *HTTPHandler) handleCTFs(w http.ResponseWriter, r *http.Request) {
 		ctf.CreatedAt = time.Now().UTC()
 		ctf.UpdatedAt = ctf.CreatedAt
 		ctf.Visibility = normalizeCTFVisibility(ctf.Visibility, storage.CTFVisibilityPrivate)
+		if err := validateCTFSchedule(ctf); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		ctf.Maker = user.Username
 		ctf.OwnerID = user.Username
 		for i := range ctf.Challenges {
@@ -467,6 +471,9 @@ func (h *HTTPHandler) handleSessions(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, nil)
 			return
 		}
+		if writeCTFAccessError(w, h.sessionManager.CheckSessionAccess(active.ID)) {
+			return
+		}
 		writeJSON(w, http.StatusOK, sessionForClient(active))
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -556,8 +563,12 @@ func (h *HTTPHandler) handleCreateSession(w http.ResponseWriter, r *http.Request
 				req.SessionID = ""
 			} else if errors.Is(err, service.ErrSessionClosed) || errors.Is(err, service.ErrSessionNotFound) {
 				req.SessionID = ""
+			} else if errors.Is(err, service.ErrCTFUnavailable) {
+				http.Error(w, err.Error(), http.StatusForbidden)
+				return
 			} else {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				log.Printf("challenge switch failed: %v", err)
+				http.Error(w, "Unable to change the challenge; please try again.", http.StatusServiceUnavailable)
 				return
 			}
 		}
@@ -565,6 +576,10 @@ func (h *HTTPHandler) handleCreateSession(w http.ResponseWriter, r *http.Request
 
 	session, err := h.sessionManager.StartSessionWithID(req.ChallengeID, req.SessionID, user.Username)
 	if err != nil {
+		if errors.Is(err, service.ErrCTFUnavailable) {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
 		if errors.Is(err, service.ErrSessionExists) {
 			if s, ge := h.sessionManager.GetSession(req.SessionID); ge == nil && (s.UserID == user.Username || isAdmin(user)) {
 				writeJSON(w, http.StatusOK, sessionForClient(s))
@@ -608,6 +623,9 @@ func (h *HTTPHandler) handleGetSession(w http.ResponseWriter, r *http.Request, s
 		http.Error(w, "session belongs to another user", http.StatusForbidden)
 		return
 	}
+	if writeCTFAccessError(w, h.sessionManager.CheckSessionAccess(session.ID)) {
+		return
+	}
 	writeJSON(w, http.StatusOK, sessionForClient(session))
 }
 
@@ -623,6 +641,9 @@ func (h *HTTPHandler) handleGetActiveSession(w http.ResponseWriter, r *http.Requ
 	active := h.sessionManager.GetActiveSessionForUser(user.Username)
 	if active == nil || (active.UserID != user.Username && !isAdmin(user)) {
 		writeJSON(w, http.StatusOK, nil)
+		return
+	}
+	if writeCTFAccessError(w, h.sessionManager.CheckSessionAccess(active.ID)) {
 		return
 	}
 	writeJSON(w, http.StatusOK, sessionForClient(active))
@@ -683,6 +704,10 @@ func (h *HTTPHandler) handleSubmitAnswer(w http.ResponseWriter, r *http.Request,
 	}
 	correct, submission, err := h.sessionManager.SubmitAnswer(sessionID, req.Answer, req.LastCommand)
 	if err != nil {
+		if errors.Is(err, service.ErrCTFUnavailable) {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
 		if errors.Is(err, service.ErrSessionNotFound) {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return
@@ -691,7 +716,8 @@ func (h *HTTPHandler) handleSubmitAnswer(w http.ResponseWriter, r *http.Request,
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		log.Printf("answer validation failed: %v", err)
+		http.Error(w, "Unable to validate the answer; please try again.", http.StatusServiceUnavailable)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -736,6 +762,9 @@ func normalizeCTFUpdate(existing storage.CTF, req storage.CTF) (storage.CTF, err
 	updated.Status = normalizeCTFStatus(req.Status, existing.Status)
 	updated.VMConfig = vmConfig
 	updated.UpdatedAt = now
+	if err := validateCTFSchedule(updated); err != nil {
+		return storage.CTF{}, err
+	}
 
 	existingChallenges := make(map[string]storage.Challenge, len(existing.Challenges))
 	for _, challenge := range existing.Challenges {
@@ -835,13 +864,27 @@ func canEditCTFUser(user *storage.User, ctf storage.CTF) bool {
 }
 
 func canViewCTF(user *storage.User, ctf storage.CTF) bool {
-	if user == nil {
+	return service.CanAccessCTF(user, ctf, time.Now())
+}
+
+func validateCTFSchedule(ctf storage.CTF) error {
+	if ctf.StartTime != nil && ctf.EndTime != nil && !ctf.EndTime.After(*ctf.StartTime) {
+		return fmt.Errorf("CTF end time must be after its start time")
+	}
+	return nil
+}
+
+func writeCTFAccessError(w http.ResponseWriter, err error) bool {
+	if err == nil {
 		return false
 	}
-	if isAdmin(user) || canEditCTFUser(user, ctf) {
-		return true
+	if errors.Is(err, service.ErrCTFUnavailable) {
+		http.Error(w, err.Error(), http.StatusForbidden)
+	} else {
+		log.Printf("CTF access check failed: %v", err)
+		http.Error(w, "Unable to check CTF availability; please try again.", http.StatusServiceUnavailable)
 	}
-	return ctf.Visibility == storage.CTFVisibilityPublic
+	return true
 }
 
 func filterCTFsForUser(ctfs []storage.CTF, user *storage.User) []storage.CTF {

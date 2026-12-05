@@ -1,102 +1,171 @@
-# VM Runner
+<h1 align="center">VM Runner</h1>
 
-VM Runner is a Go-based CTF session platform for launching QEMU-backed challenge VMs, validating submissions, and exposing sessions over WebSocket or noVNC.
+<p align="center">A self-hosted platform for running virtual machine CTF challenges in the browser.</p>
 
-## 🚀 Key Features
+<p align="center">
+  <img src="https://img.shields.io/badge/Go-1.25.7%2B-00ADD8?logo=go&logoColor=white" alt="Go 1.25.7 or later">
+  <img src="https://img.shields.io/badge/JavaScript-Vanilla-F7DF1E?logo=javascript&logoColor=black" alt="Vanilla JavaScript">
+  <img src="https://img.shields.io/badge/Virtualization-QEMU-FF6600?logo=qemu&logoColor=white" alt="QEMU virtualization">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue?logo=gnu&logoColor=white" alt="GPLv3 license"></a>
+</p>
 
-### 💻 Dual Display Modes
-- **Serial Terminal:** PTY-based interaction using `xterm.js` over WebSockets. Ideal for CLI-centric challenges with high-speed text interaction.
-- **VNC Graphical Mode:** Full graphical support via `noVNC` for GUI-based OSs, featuring absolute mouse synchronization and scaling.
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#getting-started">Getting started</a> ·
+  <a href="docs/DEPLOY.md">Deployment</a> ·
+  <a href="#roadmap">Roadmap</a>
+</p>
 
-### 🛡️ Submission Validation
-- **Static flags:** direct comparison against stored challenge flags.
-- **HMAC flags:** per-session deterministic flag generation from the session seed.
-- **Dynamic Port Allocation:** Automated port searching for VNC/WS per session for better concurrency.
-- **Buffered output:** terminal output is preserved so reconnects can recover the runtime stream.
+VM Runner lets builders publish CTFs backed by reusable disk images. Solvers launch
+individual QEMU sessions, interact through a serial terminal or graphical desktop,
+and submit answers without leaving the browser. Each session uses its own disk
+overlay and seed; static flags and session-specific HMAC flags are validated on
+the server.
 
-### ⚡ Performance & Stability
-- **Message batching:** WebSocket updates are batched to reduce terminal repaint churn.
-- **History buffering:** the backend keeps a rolling output buffer for reconnects.
-- **Overlay cleanup:** per-session runtime directories keep VM state isolated.
+## Features
 
-### 📋 Bidirectional Clipboard
-- **Cross-Copy Support:** Integrated support for host-to-guest and guest-to-host clipboard synchronization via `qemu-vdagent` (requires `spice-vdagent` in the guest OS).
+- **Browser consoles:** serial access through xterm.js and WebSockets, or graphical
+  access through noVNC. Graphical guests can support clipboard integration through
+  `spice-vdagent`.
+- **CTF authoring:** upload qcow2 images, configure questions, and manage publication
+  status and visibility through the web maker. Questions receive UUID-based IDs
+  that remain stable during edits.
+- **Authentication:** bcrypt password hashes, HttpOnly JWT cookies, role checks,
+  and ownership checks for VM connections. Public registration creates solver accounts.
+- **Controlled availability:** solver access requires a public, published CTF within
+  its configured schedule. Creators and administrators can preview unavailable CTFs.
+- **Answer privacy:** solver API responses omit stored flags, including challenges
+  nested in session responses. Creators retain access for editing.
+- **Resource budgets:** configurable per-user and global session limits, aggregate
+  guest RAM and vCPU budgets, and per-VM resource and duration ceilings.
+- **Request limits:** per-IP limits for API requests, authentication, and VM launches,
+  with configurable trusted proxies.
 
-## 🏗️ Architecture
+## Getting started
 
-- **Backend:** Go (`net/http`, `gorilla/websocket`, `creack/pty`).
-- **Frontend:** Vanilla JavaScript with `xterm.js` and `noVNC`.
-- **Storage:** JSON-backed CTF/challenge configs under `data/ctfs/`.
-- **Virtualization:** QEMU with optional KVM acceleration and per-session overlays.
+### Requirements
 
-New questions receive server-generated UUID-based IDs, preserved during edits.
+- A Linux host with KVM available and permission to access `/dev/kvm`.
+- Go 1.25.7 or later.
+- `qemu-system-x86_64` and `qemu-img` on `PATH`.
+- A prepared qcow2 challenge image. See [building an image](docs/ISO_TO_QCOW2.md).
 
-## 🛠️ Getting Started
+### Build and configure
 
-### Prerequisites
-- Go 1.25+
-- QEMU installed and in your system PATH.
-- `qemu-img` available for qcow2 overlays.
+Build the server and guest helper from the repository root:
 
-### Installation
-1. Clone the repository.
-2. Build the server:
-   ```bash
-   go build -o server ./cmd/server/main.go
-   ```
-3. Build the VM runner CLI (for inclusion in guest images):
-   ```bash
-   go build -o vmrunner ./cmd/vmrunner/main.go
-   ```
-4. Build a challenge qcow2 from an ISO by following `docs/ISO_TO_QCOW2.md`.
-5. Define your CTFs in the web maker or in `data/ctfs/*.json`.
-6. Create `.env` from `.env.example`, or add the missing settings to your existing
-   `.env`. Generate a JWT secret with `openssl rand -hex 32` and paste its output
-   as the value of `VMRUNNER_JWT_SECRET`. For local HTTP, use:
-   ```dotenv
-   VMRUNNER_JWT_SECRET=paste-the-generated-secret-here
-   VMRUNNER_COOKIE_SECURE=false
-   VMRUNNER_PUBLIC_ORIGIN=http://localhost:8080
-   ```
-   The server loads `.env` automatically. See `docs/DEPLOY.md` for production
-   settings and administrator setup.
-7. Start the server:
-   ```bash
-   ./server
-   ```
-8. Access the dashboard at `http://localhost:8080`.
+```sh
+go build -o bin/server ./cmd/server
+go build -o bin/vmrunner ./cmd/vmrunner
+```
 
-### Authentication
+Create `.env` from [`.env.example`](.env.example). Generate secrets and set these values:
 
-Sign in through `/login/`. API requests and terminal/VNC connections use an
-HttpOnly JWT cookie that expires after one hour. Username and role headers are
-not accepted as credentials. Public registration creates solver accounts only.
-Missing authentication configuration returns a recoverable `503`; the server
-continues serving health checks and static pages. Failed VM overlay creation
-cancels that launch, reports a retryable error, and never opens the base image
-as a writable fallback.
+```dotenv
+VMRUNNER_SECRET=paste-a-generated-secret
+VMRUNNER_JWT_SECRET=paste-another-generated-secret
+VMRUNNER_DATA_DIR=./data
+VMRUNNER_COOKIE_SECURE=false
+VMRUNNER_PUBLIC_ORIGIN=http://localhost:8080
+```
 
-### API Overview
-- `POST /api/auth/register`
-- `POST /api/auth/login`
-- `GET /api/auth/me`
-- `POST /api/auth/logout`
-- `GET /api/ctfs`
-- `POST /api/ctfs`
-- `PUT /api/ctfs/:id`
-- `POST /api/uploads/qcow2`
-- `POST /api/ctfs/:id/publish`
-- `POST /api/ctfs/:id/disable`
-- `POST /api/challenges`
-- `POST /api/sessions`
-- `GET /api/sessions/:id`
-- `POST /api/sessions/:id/stop`
-- `POST /api/sessions/:id/submit-answer`
-- `WS /ws/session/:id`
+The server loads `.env` automatically. Run it from the repository root so the
+`web/` directory is available:
 
-## 🛤️ Roadmap
+```sh
+./bin/server
+```
 
-- [ ] **Networking Isolation:** Implement Tap/Bridge networking with firewall rules to isolate guest VMs from each other and the host network.
-- [x] **User Authentication:** JWT cookie authentication, hashed passwords, and server-side role checks.
-- [x] **Resource Quotas:** Fine-grained CPU and memory limiting per challenge session.
-- [ ] **Advanced Guest Integration:** Automated resolution resizing based on browser viewport dimensions using SPICE guest agents.
+Open `http://localhost:8080` for the landing page. Sign in to access `/dashboard/`.
+For HTTPS, cookie settings, trusted proxies, and administrator setup, see the
+[deployment notes](docs/DEPLOY.md).
+
+### Create a challenge
+
+1. Register an account and grant it the administrator role using the procedure in
+   the deployment notes.
+2. Prepare a guest image with the challenge files and, for HMAC flags, the guest
+   helper and initialization service.
+3. Open `/maker/`, upload the image, and configure the questions and validators.
+4. Publish the CTF with public visibility when it is ready for solvers.
+
+Guest setup and flag placement are covered in the
+[image preparation guide](docs/ISO_TO_QCOW2.md) and
+[guest helper instructions](docs/DEPLOY.md#build-the-guest-helper).
+
+## Availability and session behavior
+
+Solver access requires `status: "published"` and `visibility: "public"`.
+Optional `start_time` and `end_time` fields use RFC 3339 timestamps: the start is
+inclusive and the end is exclusive. Missing bounds impose no time restriction.
+Schedules can be supplied when creating a CTF through the API or in its JSON file.
+An end time must be later than the start time when both are set.
+
+These rules apply to discovery, launches, session reuse, question switching,
+console access, and answer validation, including automatic flag detection.
+Existing solver VMs are checked every second and stopped when their CTF becomes
+unavailable. Creators and administrators retain preview access. Session owners
+can still stop a VM after access is withdrawn.
+
+By default, each user can run one VM. The server allows four VMs with a shared
+budget of 4096 MiB of guest RAM and four vCPUs. Each VM is limited to 2048 MiB,
+two vCPUs, and 1800 seconds. Launching VMs count toward these budgets. Configure
+limits with the `VMRUNNER_MAX_*` values in `.env`.
+
+Guests currently run with networking disabled. Budgets and rate limits apply to
+a single server process. Stopped-session overlays are retained; automatic disk
+retention is planned.
+
+## API overview
+
+Authenticated endpoints use the session cookie. Creation and image uploads require
+administrator access; CTF editing requires ownership.
+
+| Resource | Endpoints |
+| --- | --- |
+| Authentication | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` |
+| CTFs | `GET /api/ctfs`, `POST /api/ctfs`, `GET /api/ctfs/:id`, `PUT /api/ctfs/:id` |
+| Publication | `POST /api/ctfs/:id/publish`, `POST /api/ctfs/:id/disable` |
+| Images | `POST /api/uploads/qcow2` |
+| Questions | `GET /api/challenges`, `POST /api/challenges` |
+| Sessions | `POST /api/sessions`, `GET /api/sessions/current`, `GET /api/sessions/:id` |
+| Session actions | `POST /api/sessions/:id/stop`, `POST /api/sessions/:id/submit-answer` |
+| Consoles | `WS /ws/session/:id`, `WS /vnc/session/:id` |
+| Health | `GET /api/health` |
+
+## Project structure
+
+```text
+cmd/server/          HTTP server and configuration loading
+cmd/vmrunner/        Guest-side HMAC flag helper
+internal/handlers/   HTTP, authentication, rate limits, and WebSocket handlers
+internal/service/    VM sessions, resource quotas, and answer validation
+internal/storage/    JSON-backed CTFs, users, telemetry, and scores
+internal/vm/         QEMU process and overlay management
+web/                 Landing page, dashboard, maker, and solver interface
+docs/                Deployment and guest image preparation
+```
+
+## Development
+
+Run the test suite with the race detector and check the code with `go vet`:
+
+```sh
+go test -race ./...
+go vet ./...
+```
+
+## Roadmap
+
+- [x] JWT authentication, password hashing, and ownership checks.
+- [x] Per-user and global VM resource budgets.
+- [x] Publication status and schedule enforcement, with builder previews.
+- [ ] Atomic file persistence and serialized score updates.
+- [ ] Retention policies for stopped-session overlays and session history.
+- [ ] WebSocket lifecycle cleanup, message limits, and connection deadlines.
+- [ ] Optional guest networking through tap/bridge interfaces and firewall rules.
+- [ ] Automatic graphical guest resizing based on the browser viewport.
+
+## License
+
+[GNU General Public License, version 3](LICENSE).

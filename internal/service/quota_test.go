@@ -34,7 +34,7 @@ func quotaManager(t *testing.T) *SessionManager {
 	t.Helper()
 	store := storage.NewFileStore(t.TempDir())
 	cfg := storage.VMConfig{MemoryMB: 1024, CPUs: 1, TimeoutSeconds: 1800}
-	if err := store.CreateCTF(storage.CTF{ID: "ctf", Challenges: []storage.Challenge{
+	if err := store.CreateCTF(storage.CTF{ID: "ctf", Visibility: storage.CTFVisibilityPublic, Status: storage.CTFStatusPublished, Challenges: []storage.Challenge{
 		{ID: "q1", CTFID: "ctf", VMConfig: cfg},
 		{ID: "q2", CTFID: "ctf", VMConfig: cfg},
 		{ID: "cpu-heavy", CTFID: "ctf", VMConfig: storage.VMConfig{MemoryMB: 1024, CPUs: 3}},

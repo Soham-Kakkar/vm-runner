@@ -98,8 +98,8 @@ func NewSessionManager(challengeStore *storage.FileStore, flagFoundChan chan Fla
 	// an active vmManager attached (VM processes are not resumed automatically).
 	_ = sm.loadPersistedSessions()
 
-	// Start inactivity watcher to close idle sessions.
-	go sm.inactivityWatcher()
+	// Close idle sessions and sessions whose CTF becomes unavailable.
+	go sm.sessionWatcher()
 
 	return sm
 }
@@ -157,9 +157,9 @@ func (sm *SessionManager) loadPersistedSessions() error {
 	return nil
 }
 
-// inactivityWatcher closes sessions that have been idle past the inactivity threshold.
-func (sm *SessionManager) inactivityWatcher() {
-	ticker := time.NewTicker(time.Minute)
+// Recheck live CTF settings so disabling or ending a CTF also stops existing VMs.
+func (sm *SessionManager) sessionWatcher() {
+	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
 		select {
@@ -172,17 +172,29 @@ func (sm *SessionManager) inactivityWatcher() {
 				if record.session.Status != storage.SessionStatusActive {
 					continue
 				}
-				last := record.session.CreatedAt
-				if record.session.LastActivity != nil {
-					last = *record.session.LastActivity
-				}
-				if now.Sub(last) > 10*time.Minute {
-					ids = append(ids, id)
-				}
+				ids = append(ids, id)
 			}
 			sm.mu.RUnlock()
 			for _, id := range ids {
-				_ = sm.EndSession(id)
+				session, err := sm.copySession(id)
+				if err != nil {
+					continue
+				}
+				last := session.CreatedAt
+				if session.LastActivity != nil {
+					last = *session.LastActivity
+				}
+				if now.Sub(last) > 10*time.Minute {
+					_ = sm.EndSession(id)
+				} else if err := sm.checkCTFAccess(session.Challenge.CTFID, session.UserID); err != nil {
+					log.Printf("ending session %s: %v", id, err)
+					if record, err := sm.getRecord(id); err == nil {
+						sm.signalSessionError(record, "This CTF is no longer available.")
+					}
+					if err := sm.EndSession(id); err != nil && !errors.Is(err, ErrSessionClosed) {
+						log.Printf("failed to stop unavailable session %s: %v", id, err)
+					}
+				}
 			}
 		}
 	}
@@ -198,6 +210,9 @@ func (sm *SessionManager) StartSessionWithID(challengeID, sessionID, userID stri
 	challenge, err := sm.challengeStore.GetChallenge(challengeID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get challenge: %w", err)
+	}
+	if err := sm.checkCTFAccess(challenge.CTFID, userID); err != nil {
+		return nil, err
 	}
 	if sessionID == "" {
 		id, err := uuid.NewRandom()
@@ -267,6 +282,9 @@ func (sm *SessionManager) StartSessionWithID(challengeID, sessionID, userID stri
 	manager, err = sm.launchVM(cfg, runtimePath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to start VM: %w", err)
+	}
+	if err := sm.checkCTFAccess(challenge.CTFID, userID); err != nil {
+		return nil, err
 	}
 	now := time.Now().UTC()
 	expiresAt := now.Add(time.Duration(cfg.TimeoutSeconds) * time.Second)
@@ -399,6 +417,12 @@ func (sm *SessionManager) SwitchSessionChallenge(sessionID, challengeID string) 
 	if err != nil {
 		return nil, err
 	}
+	sm.mu.RLock()
+	userID := record.session.UserID
+	sm.mu.RUnlock()
+	if err := sm.checkCTFAccess(challenge.CTFID, userID); err != nil {
+		return nil, err
+	}
 	sm.mu.Lock()
 	if record.session.Status != storage.SessionStatusActive || record.endStatus != "" || !record.session.ExpiresAt.After(time.Now()) {
 		sm.mu.Unlock()
@@ -481,6 +505,9 @@ func (sm *SessionManager) RegisterWebSocket(sessionID string, ws chan<- WebSocke
 }
 
 func (sm *SessionManager) HandleVMInput(sessionID, input string) error {
+	if err := sm.CheckSessionAccess(sessionID); err != nil {
+		return err
+	}
 	record, err := sm.getRecord(sessionID)
 	if err != nil {
 		return err
@@ -512,23 +539,30 @@ func (sm *SessionManager) HandleVMInput(sessionID, input string) error {
 }
 
 func (sm *SessionManager) SubmitAnswer(sessionID, answer, lastCommand string) (bool, *storage.Submission, error) {
+	if err := sm.CheckSessionAccess(sessionID); err != nil {
+		return false, nil, err
+	}
 	record, err := sm.getRecord(sessionID)
 	if err != nil {
 		return false, nil, err
 	}
-	if record.session.Status != storage.SessionStatusActive {
+	session, err := sm.copySession(sessionID)
+	if err != nil {
+		return false, nil, err
+	}
+	if session.Status != storage.SessionStatusActive {
 		return false, nil, ErrSessionClosed
 	}
 
-	correct, err := sm.validateAnswer(record.session, strings.TrimSpace(answer))
+	correct, err := sm.validateAnswer(session, strings.TrimSpace(answer))
 	if err != nil {
 		return false, nil, err
 	}
 
 	submission := &storage.Submission{
 		ID:          uuid.NewString(),
-		SessionID:   record.session.ID,
-		ChallengeID: record.session.ChallengeID,
+		SessionID:   session.ID,
+		ChallengeID: session.ChallengeID,
 		Answer:      strings.TrimSpace(answer),
 		IsCorrect:   correct,
 		CreatedAt:   time.Now().UTC(),
@@ -544,7 +578,7 @@ func (sm *SessionManager) SubmitAnswer(sessionID, answer, lastCommand string) (b
 			record.lastCommand = lastCommand
 			record.commandMu.Unlock()
 		}
-		sm.onSolved(record, submission.CreatedAt, record.session.Challenge.ID)
+		sm.onSolved(record, submission.CreatedAt, session.Challenge.ID)
 	}
 
 	return correct, submission, nil
@@ -888,6 +922,9 @@ func stripTerminalControlCodes(input string) string {
 }
 
 func (sm *SessionManager) onSolved(record *sessionRecord, when time.Time, challengeID string) bool {
+	if err := sm.CheckSessionAccess(record.session.ID); err != nil {
+		return false
+	}
 	if challengeID == "" {
 		challengeID = record.session.Challenge.ID
 	}

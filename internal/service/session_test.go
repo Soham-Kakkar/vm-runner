@@ -15,10 +15,10 @@ func TestSwitchSessionChallengeReusesVMForSameCTF(t *testing.T) {
 	q1 := storage.Challenge{ID: "q1-text", CTFID: "ctf-a", Title: "Text", Validator: storage.ChallengeValidatorHMAC, Template: "flag{<hmac>}", QuestionNo: 1}
 	q2 := storage.Challenge{ID: "q2-image", CTFID: "ctf-a", Title: "Image", Validator: storage.ChallengeValidatorHMAC, Template: "flag{<hmac>}", QuestionNo: 2}
 	other := storage.Challenge{ID: "q1-other", CTFID: "ctf-b", Title: "Other", Validator: storage.ChallengeValidatorStatic, Flag: "flag"}
-	if err := store.CreateCTF(storage.CTF{ID: "ctf-a", Title: "A", Challenges: []storage.Challenge{q1, q2}}); err != nil {
+	if err := store.CreateCTF(storage.CTF{ID: "ctf-a", Title: "A", Visibility: storage.CTFVisibilityPublic, Status: storage.CTFStatusPublished, Challenges: []storage.Challenge{q1, q2}}); err != nil {
 		t.Fatalf("CreateCTF(ctf-a) error = %v", err)
 	}
-	if err := store.CreateCTF(storage.CTF{ID: "ctf-b", Title: "B", Challenges: []storage.Challenge{other}}); err != nil {
+	if err := store.CreateCTF(storage.CTF{ID: "ctf-b", Title: "B", Visibility: storage.CTFVisibilityPublic, Status: storage.CTFStatusPublished, Challenges: []storage.Challenge{other}}); err != nil {
 		t.Fatalf("CreateCTF(ctf-b) error = %v", err)
 	}
 
