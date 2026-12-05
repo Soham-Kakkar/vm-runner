@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Dashboard - VM Runner</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/auth.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand">
+          <div class="brand-mark">VM</div>
+          <h1 style="font-size: 18px;">VM Runner</h1>
+        </div>
+      </div>
+      <nav class="nav">
+        <a href="/dashboard/" class="nav-item active">
+          Dashboard
+        </a>
+        <a href="/maker/" id="nav-maker" class="nav-item hidden">
+          CTF Maker
+        </a>
+        <div style="margin-top: auto; padding-top: 16px; border-top: 1px solid var(--border-default);">
+          <div class="nav-item" style="font-size: 12px; color: var(--text-dim);">
+            Logged in as <span id="user-display" style="color: var(--text-main); font-weight: 600;"></span>
+          </div>
+          <a href="#" id="logout-btn" class="nav-item">
+            Logout
+          </a>
+        </div>
+      </nav>
+    </aside>
+
+    <main class="workspace">
+      <div class="container">
+        <header class="page-header">
+          <div class="page-title">
+            <h2>CTF Dashboard</h2>
+            <p class="muted">You have <span id="ctf-count">0</span> active CTFs available.</p>
+          </div>
+            <button id="create-btn" class="primary hidden" onclick="window.location.href='/maker/'">Create CTF</button>
+        </header>
+
+        <section id="ctf-list" class="grid">
+          <!-- CTF cards will be injected here -->
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+  <script>
+    window.vmrunnerAuth.ready.then(user => {
+      if (!user) return;
+      document.getElementById('user-display').textContent = user.username;
+      if (user.role === 'admin') {
+        document.getElementById('nav-maker').classList.remove('hidden');
+        document.getElementById('create-btn').classList.remove('hidden');
+      }
+    });
+
+    document.getElementById('logout-btn').addEventListener('click', async e => {
+      e.preventDefault();
+      const response = await window.vmrunnerAuth.fetch('/api/auth/logout', { method: 'POST' });
+      if (!response.ok) return;
+      window.vmrunnerAuth.user = null;
+      try { localStorage.removeItem('vmrunner_current_session'); } catch {}
+      window.location.href = '/';
+    });
+  </script>
+</body>
+</html>

@@ -39,7 +39,7 @@ window.vmrunnerAuth = (() => {
       if (response.ok) auth.user = await response.json();
       else if (response.status !== 401) showError('Sign-in is temporarily unavailable. Please try again later.');
       const path = window.location.pathname;
-      const protectedPage = path === '/' || path === '/index.html' || path.startsWith('/maker') || path.startsWith('/ctf');
+      const protectedPage = ['/dashboard', '/maker', '/ctf'].some(prefix => path === prefix || path.startsWith(`${prefix}/`));
       if (response.status === 401 && protectedPage) window.location.replace('/login/');
       return auth.user;
     } catch {

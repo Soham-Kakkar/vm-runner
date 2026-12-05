@@ -25,7 +25,7 @@
         </div>
       </div>
       <nav class="nav">
-        <a href="/" class="nav-item">
+        <a href="/dashboard/" class="nav-item">
           Dashboard
         </a>
         <a href="/maker/" class="nav-item active">
@@ -198,7 +198,7 @@
     window.vmrunnerAuth.ready.then(user => {
       if (user && user.role !== 'admin') {
         alert('Access denied: Admins only.');
-        window.location.replace('/');
+        window.location.replace('/dashboard/');
       }
     });
   </script>

@@ -272,7 +272,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     existingCTF = await resp.json();
     if (!canEditCTF(existingCTF)) {
       alert('Only the original creator can edit this CTF.');
-      window.location.href = '/';
+      window.location.href = '/dashboard/';
       return;
     }
 
@@ -304,6 +304,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   loadExistingCTF().catch(e => {
     alert(e.message || 'Failed to load maker.');
-    window.location.href = '/';
+    window.location.href = '/dashboard/';
   });
 });
