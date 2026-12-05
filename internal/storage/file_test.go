@@ -28,15 +28,15 @@ func TestSaveUploadedQCOW2(t *testing.T) {
 	store := NewFileStore(t.TempDir())
 	content := append([]byte{'Q', 'F', 'I', 0xfb}, []byte("qcow2 payload")...)
 
-	path, err := store.SaveUploadedQCOW2(bytes.NewReader(content), "Base Image.qcow2")
+	path, err := store.SaveUploadedQCOW2(bytes.NewReader(content), "Base Image.qcow2", "alice")
 	if err != nil {
 		t.Fatalf("SaveUploadedQCOW2() error = %v", err)
 	}
 	if !strings.HasSuffix(path, ".qcow2") {
 		t.Fatalf("saved path %q does not end with .qcow2", path)
 	}
-	if filepath.Base(filepath.Dir(path)) != "qcow2" {
-		t.Fatalf("saved path %q is not under qcow2 upload directory", path)
+	if !store.UserOwnsUploadedQCOW2(path, "alice") || store.UserOwnsUploadedQCOW2(path, "bob") {
+		t.Fatalf("uploaded image ownership is incorrect: %q", path)
 	}
 
 	got, err := os.ReadFile(path)
@@ -48,13 +48,32 @@ func TestSaveUploadedQCOW2(t *testing.T) {
 	}
 }
 
+func TestUploadedImageOwnershipRejectsSymlinkEscape(t *testing.T) {
+	store := NewFileStore(t.TempDir())
+	image, err := store.SaveUploadedQCOW2(bytes.NewReader([]byte{'Q', 'F', 'I', 0xfb}), "image.qcow2", "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceDir := store.userUploadPath("alice")
+	if err := os.MkdirAll(aliceDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(aliceDir, "borrowed.qcow2")
+	if err := os.Symlink(image, link); err != nil {
+		t.Fatal(err)
+	}
+	if store.UserOwnsUploadedQCOW2(link, "alice") {
+		t.Fatal("symlink granted access to another user's image")
+	}
+}
+
 func TestSaveUploadedQCOW2RejectsInvalidImage(t *testing.T) {
 	store := NewFileStore(t.TempDir())
 
-	if _, err := store.SaveUploadedQCOW2(strings.NewReader("not qcow2"), "image.qcow2"); err == nil {
+	if _, err := store.SaveUploadedQCOW2(strings.NewReader("not qcow2"), "image.qcow2", "alice"); err == nil {
 		t.Fatalf("SaveUploadedQCOW2() accepted invalid qcow2 content")
 	}
-	if _, err := store.SaveUploadedQCOW2(bytes.NewReader([]byte{'Q', 'F', 'I', 0xfb}), "image.img"); err == nil {
+	if _, err := store.SaveUploadedQCOW2(bytes.NewReader([]byte{'Q', 'F', 'I', 0xfb}), "image.img", "alice"); err == nil {
 		t.Fatalf("SaveUploadedQCOW2() accepted non-qcow2 extension")
 	}
 }

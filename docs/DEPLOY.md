@@ -11,8 +11,9 @@ VMRUNNER_PUBLIC_ORIGIN=https://ctf.example.com
 ```
 
 For local HTTP, set cookie security to `false` and origin to `http://localhost:8080`.
-For admin access, register, stop the server, set the account's `role` to `admin`
-in the data directory's `users.json`, then restart.
+Every account can create and solve CTFs; no maker role is required.
+For optional administrator access, register, stop the server, set the account's
+`role` to `admin` in the data directory's `users.json`, then restart.
 
 ## Request limits
 

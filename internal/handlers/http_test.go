@@ -85,7 +85,7 @@ func TestUpdateCTFAllowsCreatorToEditChallenges(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPut, "/api/ctfs/edit-me", strings.NewReader(string(body)))
 	req.Header.Set("Content-Type", "application/json")
-	h := authenticatedTestHandler(t, store, "alice", "admin", req)
+	h := authenticatedTestHandler(t, store, "alice", "user", req)
 	rr := httptest.NewRecorder()
 	h.handleCTFActions(rr, req)
 

@@ -51,7 +51,7 @@ func TestCTFResponsesHideFlagsExceptForCreator(t *testing.T) {
 	a := testAuth(t, store)
 	mux := http.NewServeMux()
 	NewHTTPHandler(store, nil, a).RegisterRoutes(mux)
-	for _, user := range []storage.User{{Username: "solver", Role: "user"}, {Username: "builder", Role: "admin"}, {Username: "other-builder", Role: "admin"}} {
+	for _, user := range []storage.User{{Username: "solver", Role: "user"}, {Username: "builder", Role: "user"}, {Username: "other-builder", Role: "admin"}} {
 		if err := store.CreateUser(user, "password"); err != nil {
 			t.Fatal(err)
 		}
@@ -78,7 +78,7 @@ func TestCTFResponsesHideFlagsExceptForCreator(t *testing.T) {
 						t.Fatal("response leaked an expected answer")
 					}
 				}
-				if user.Role == "user" && strings.Contains(w.Body.String(), "private-question") {
+				if user.Username == "solver" && strings.Contains(w.Body.String(), "private-question") {
 					t.Fatal("solver can list a private CTF's questions")
 				}
 			})

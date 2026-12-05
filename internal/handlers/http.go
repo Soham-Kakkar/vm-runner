@@ -133,10 +133,6 @@ func (h *HTTPHandler) handleQCOW2Upload(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	if !isAdmin(user) {
-		http.Error(w, "admin access required", http.StatusForbidden)
-		return
-	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -146,6 +142,7 @@ func (h *HTTPHandler) handleQCOW2Upload(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, fmt.Sprintf("invalid upload: %v", err), http.StatusBadRequest)
 		return
 	}
+	defer r.MultipartForm.RemoveAll()
 
 	file, header, err := r.FormFile("image")
 	if err != nil {
@@ -157,7 +154,7 @@ func (h *HTTPHandler) handleQCOW2Upload(w http.ResponseWriter, r *http.Request) 
 	}
 	defer file.Close()
 
-	path, err := h.challengeStore.SaveUploadedQCOW2(file, header.Filename)
+	path, err := h.challengeStore.SaveUploadedQCOW2(file, header.Filename, user.Username)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -183,10 +180,6 @@ func (h *HTTPHandler) handleCTFs(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, filterCTFsForUser(ctfs, user))
 	case http.MethodPost:
-		if !isAdmin(user) {
-			http.Error(w, "admin access required", http.StatusForbidden)
-			return
-		}
 		var ctf storage.CTF
 		if err := json.NewDecoder(r.Body).Decode(&ctf); err != nil {
 			http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -209,6 +202,10 @@ func (h *HTTPHandler) handleCTFs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ctf.VMConfig = vmConfig
+		if !isAdmin(user) && !h.challengeStore.UserOwnsUploadedQCOW2(vmConfig.ImagePath, user.Username) {
+			http.Error(w, "select an image uploaded by your account", http.StatusForbidden)
+			return
+		}
 		ctf.Status = normalizeCTFStatus(ctf.Status, storage.CTFStatusDraft)
 		ctf.CreatedAt = time.Now().UTC()
 		ctf.UpdatedAt = ctf.CreatedAt
@@ -384,6 +381,11 @@ func (h *HTTPHandler) handleUpdateCTF(w http.ResponseWriter, r *http.Request, ct
 	}
 	updated.Maker = existing.Maker
 	updated.OwnerID = existing.OwnerID
+	if !isAdmin(user) && updated.VMConfig.ImagePath != existing.VMConfig.ImagePath &&
+		!h.challengeStore.UserOwnsUploadedQCOW2(updated.VMConfig.ImagePath, user.Username) {
+		http.Error(w, "select an image uploaded by your account", http.StatusForbidden)
+		return
+	}
 	if err := h.challengeStore.CreateCTF(updated); err != nil {
 		http.Error(w, "failed to update ctf", http.StatusInternalServerError)
 		return
@@ -415,10 +417,6 @@ func (h *HTTPHandler) handleChallenges(w http.ResponseWriter, r *http.Request) {
 		})
 		writeJSON(w, http.StatusOK, challenges)
 	case http.MethodPost:
-		if !isAdmin(user) {
-			http.Error(w, "admin access required", http.StatusForbidden)
-			return
-		}
 		var challenge storage.Challenge
 		if err := json.NewDecoder(r.Body).Decode(&challenge); err != nil {
 			http.Error(w, "invalid request body", http.StatusBadRequest)

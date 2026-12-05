@@ -194,13 +194,5 @@
   </template>
 
   <script src="maker.js"></script>
-  <script>
-    window.vmrunnerAuth.ready.then(user => {
-      if (user && user.role !== 'admin') {
-        alert('Access denied: Admins only.');
-        window.location.replace('/dashboard/');
-      }
-    });
-  </script>
 </body>
 </html>

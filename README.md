@@ -31,7 +31,7 @@ the server.
   status and visibility through the web maker. Questions receive UUID-based IDs
   that remain stable during edits.
 - **Authentication:** bcrypt password hashes, HttpOnly JWT cookies, role checks,
-  and ownership checks for VM connections. Public registration creates solver accounts.
+  and ownership checks for VM connections. Every account can create and solve CTFs.
 - **Controlled availability:** solver access requires a public, published CTF within
   its configured schedule. Creators and administrators can preview unavailable CTFs.
 - **Answer privacy:** solver API responses omit stored flags, including challenges
@@ -82,8 +82,8 @@ For HTTPS, cookie settings, trusted proxies, and administrator setup, see the
 
 ### Create a challenge
 
-1. Register an account and grant it the administrator role using the procedure in
-   the deployment notes.
+1. Register an account. Creating and solving CTFs use the same account; no role
+   change is required.
 2. Prepare a guest image with the challenge files and, for HMAC flags, the guest
    helper and initialization service.
 3. Open `/maker/`, upload the image, and configure the questions and validators.
@@ -118,8 +118,10 @@ retention is planned.
 
 ## API overview
 
-Authenticated endpoints use the session cookie. Creation and image uploads require
-administrator access; CTF editing requires ownership.
+Authenticated endpoints use the session cookie. Any signed-in account can create
+CTFs and upload images. Editing, publishing, question management, and telemetry
+require CTF ownership. Regular accounts can select their own uploaded images;
+administrators can also configure server-managed images.
 
 | Resource | Endpoints |
 | --- | --- |

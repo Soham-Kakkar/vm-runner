@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -215,7 +216,37 @@ func (s *FileStore) GenerateUniqueCTFID(title string) (string, error) {
 	return "", fmt.Errorf("failed to generate unique ctf id")
 }
 
-func (s *FileStore) SaveUploadedQCOW2(src io.Reader, originalName string) (string, error) {
+func (s *FileStore) userUploadPath(username string) string {
+	// Hash account names so user-controlled names never become path components.
+	return filepath.Join(s.uploadPath, fmt.Sprintf("%x", sha256.Sum256([]byte(username))))
+}
+
+func (s *FileStore) UserOwnsUploadedQCOW2(imagePath, username string) bool {
+	root, err := filepath.EvalSymlinks(s.userUploadPath(username))
+	if err != nil {
+		return false
+	}
+	root, err = filepath.Abs(root)
+	if err != nil {
+		return false
+	}
+	image, err := filepath.EvalSymlinks(imagePath)
+	if err != nil {
+		return false
+	}
+	image, err = filepath.Abs(image)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(root, image)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return false
+	}
+	info, err := os.Stat(image)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func (s *FileStore) SaveUploadedQCOW2(src io.Reader, originalName, username string) (string, error) {
 	if !strings.EqualFold(filepath.Ext(originalName), ".qcow2") {
 		return "", fmt.Errorf("uploaded image must be a .qcow2 file")
 	}
@@ -226,7 +257,8 @@ func (s *FileStore) SaveUploadedQCOW2(src io.Reader, originalName string) (strin
 	if header != [4]byte{'Q', 'F', 'I', 0xfb} {
 		return "", fmt.Errorf("uploaded image is not a qcow2 image")
 	}
-	if err := os.MkdirAll(s.uploadPath, 0o755); err != nil {
+	uploadDir := s.userUploadPath(username)
+	if err := os.MkdirAll(uploadDir, 0o755); err != nil {
 		return "", err
 	}
 	base := Slugify(strings.TrimSuffix(filepath.Base(originalName), filepath.Ext(originalName)))
@@ -234,7 +266,7 @@ func (s *FileStore) SaveUploadedQCOW2(src io.Reader, originalName string) (strin
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(s.uploadPath, base+"-"+suffix+".qcow2")
+	path := filepath.Join(uploadDir, base+"-"+suffix+".qcow2")
 	dst, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return "", err

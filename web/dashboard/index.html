@@ -56,10 +56,8 @@
     window.vmrunnerAuth.ready.then(user => {
       if (!user) return;
       document.getElementById('user-display').textContent = user.username;
-      if (user.role === 'admin') {
-        document.getElementById('nav-maker').classList.remove('hidden');
-        document.getElementById('create-btn').classList.remove('hidden');
-      }
+      document.getElementById('nav-maker').classList.remove('hidden');
+      document.getElementById('create-btn').classList.remove('hidden');
     });
 
     document.getElementById('logout-btn').addEventListener('click', async e => {
