@@ -58,11 +58,13 @@ Inside the guest image, install:
 
 ```sh
 install -o vmrunner -g vmrunner -m 0500 bin/vmrunner /usr/local/bin/vmrunner
-install -o vmrunner -g vmrunner -m 0500 examples/guest/place_flags.sh /usr/local/bin/place_flags.sh
+install -o vmrunner -g vmrunner -m 0500 guest-share/place_flags.sh /usr/local/bin/place_flags.sh
 ```
 
-Use `examples/guest/vmrunner.service` for systemd guests or
-`examples/guest/vmrunner.openrc` for Alpine/OpenRC guests.
+Use `guest-share/vmrunner.service` for systemd guests or
+`guest-share/vmrunner.openrc` for Alpine/OpenRC guests. The service detaches the
+host share after copying the seed so students cannot read the original seed or
+session metadata. Reinstall the service in existing images to apply this behavior.
 
 ## Maker Flow
 

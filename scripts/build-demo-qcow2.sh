@@ -60,8 +60,8 @@ echo "customizing guest image..."
   --run-command 'printf "%s\n" "ctf:ctf" | /usr/sbin/chpasswd' \
   --install binutils \
   --copy-in "$VMRUNNER_BIN:/usr/local/bin" \
-  --copy-in "$ROOT/examples/guest/place_flags.sh:/usr/local/bin" \
-  --copy-in "$ROOT/examples/guest/vmrunner.service:/etc/systemd/system" \
+  --copy-in "$ROOT/guest-share/place_flags.sh:/usr/local/bin" \
+  --copy-in "$ROOT/guest-share/vmrunner.service:/etc/systemd/system" \
   --run-command 'chown vmrunner:vmrunner /usr/local/bin/vmrunner /usr/local/bin/place_flags.sh' \
   --run-command 'chmod 0500 /usr/local/bin/vmrunner /usr/local/bin/place_flags.sh' \
   --run-command 'install -d -o vmrunner -g ctf -m 2750 /var/lib/vmrunner/challenges' \

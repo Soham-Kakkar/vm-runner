@@ -1,374 +1,175 @@
-# ISO To Working CTF
+# Create a CTF Image from an ISO
 
-This is the full path from an installer ISO to a VMRunner CTF. The qcow2 must
-contain the student user, challenge files, `/usr/local/bin/vmrunner`,
-`/usr/local/bin/place_flags.sh`, and a boot service. Creating only a `ctf` user
-or only copying challenge files is not enough.
+This guide installs Alpine into a fresh qcow2, embeds VMRunner, and checks the
+result through the web interface. Run host commands from the repository root.
+You need Go, QEMU (`qemu-system-x86_64` and `qemu-img`), and a VNC client.
 
-Use the Alpine/OpenRC path first. Use the Debian/Ubuntu/systemd path when the
-guest is Debian based.
+## 1. Build the guest helper (host)
 
-## 1. Build Host Artifacts
-
-Run this on the host from the repository root:
+Build a static binary for the x86-64 Linux guest:
 
 ```sh
-mkdir -p guest-share
-go build -o guest-share/vmrunner ./cmd/vmrunner
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
+  go build -o guest-share/vmrunner ./cmd/vmrunner
 ```
 
-And ensure the following exist in `guest-share` directory:
-```
-place_flags.sh
-provision_alpine.sh
-vmrunner
-vmrunner.openrc     # or vmrunner.service for systemd based OSs
-```
+The provisioning share must contain `vmrunner`, `place_flags.sh`,
+`provision_alpine.sh`, and `vmrunner.openrc`.
 
-If the guest later says `vmrunner binary not found or not executable`, this file was not installed into the qcow2, or it was installed with the wrong mode/path.
+## 2. Install Alpine (host, then guest)
 
-## 2. Install ISO Into QCOW2
-
-Create the disk and boot the installer:
-
-```sh
-qemu-img create -f qcow2 alpine.qcow2 4G  # qemu-img create -f qcow2 <name>.qcow2 <size>
-scripts/install-iso-qcow2.sh \
-  --iso alpine.iso \
-  --disk alpine.qcow2 \
-  --size 4G \
-  --display serial \    # use vnc for GUI systems
-
-  --memory 1024 \
-  --cpus 2 \
-  --net user
-```
-
-Connect a VNC client to:
-
-```text
-127.0.0.1:5909
-```
-
-Install the OS to the qcow2 disk, not just to a live environment. Shut down the
-guest from inside the installer when the install is done.
-
-For a graphical or Puppy-style ISO, keep using `--display vnc`. For a text
-installer with serial console support, `--display serial` is fine.
-
-## 3. Boot Installed Disk With Host Share
-
-Boot the installed qcow2 and expose `guest-share`:
+Use VNC for the installer; selecting a serial QEMU display alone does not make
+an ISO's boot menu or kernel use the serial console.
 
 ```sh
 scripts/install-iso-qcow2.sh \
-  --disk alpine.qcow2 \
-  --mode boot \
-  --display vnc \
-  --share guest-share \
-  --net user \
-  --memory 1024 \
-  --cpus 2
+  --iso images/alpine.iso \
+  --disk build/alpine.qcow2 \
+  --size 4G --memory 1024 --cpus 2 \
+  --display vnc --net user
 ```
 
-Inside the guest, log in as root and mount the share:
+Connect to `127.0.0.1:5909` and log in as `root` in the live installer. For the
+repository's Alpine 3.23 ISO, enable networking and its package repository:
 
 ```sh
-mkdir -p /mnt/share
-modprobe 9pnet_virtio 2>/dev/null || true
-mount -t 9p -o trans=virtio,version=9p2000.L share /mnt/share
-ls -l /mnt/share
+ip link set eth0 up
+udhcpc -i eth0 -q -n -t 3 -T 2
+printf '%s\n' 'https://dl-cdn.alpinelinux.org/alpine/v3.23/main' > /etc/apk/repositories
+apk update
 ```
 
-You must see at least:
+Match the repository version if using another Alpine release. Networking is
+needed when the ISO lacks installation packages such as the bootloader.
+
+Check the disks with `lsblk`. The following command **erases `/dev/vda` inside
+the guest**; it must be the fresh virtual disk:
 
 ```sh
-vmrunner
-place_flags.sh
-vmrunner.openrc   # vmrunner.service
-provision_alpine.sh
-```
-
-## 4. Provision Alpine Guest
-
-For Alpine/OpenRC guests, run:
-
-```sh
-sh /mnt/share/provision_alpine.sh
-```
-
-This creates:
-
-- user `ctf` with password `ctf`
-- system user `vmrunner`
-- group `ctf`
-- `/usr/local/bin/vmrunner`
-- `/usr/local/bin/place_flags.sh`
-- `/etc/init.d/vmrunner`
-- `/var/lib/vmrunner/challenges`
-- serial login on `ttyS0`
-
-Then verify:
-
-```sh
-ls -l /usr/local/bin/vmrunner /usr/local/bin/place_flags.sh
-rc-update show | grep vmrunner
-id ctf
-id vmrunner
-```
-
-Expected permissions:
-
-```text
-/usr/local/bin/vmrunner      mode 0500, owner vmrunner:vmrunner
-/usr/local/bin/place_flags.sh mode 0500, owner vmrunner:vmrunner
-```
-
-## 5. Edit Challenge Generation In Guest
-
-Edit `/usr/local/bin/place_flags.sh` inside the guest. The script must use the
-same question numbers and flag formats that you later enter in the maker UI.
-
-Example:
-
-```sh
-#!/usr/bin/env sh
-set -eu
-
-VMRUNNER_BIN="${VMRUNNER_BIN:-/usr/local/bin/vmrunner}"
-SEED_PATH="${SEED_PATH:-/run/vmrunner/seed}"
-FLAG_ROOT="${FLAG_ROOT:-/var/lib/vmrunner/challenges}"
-BASE_IMAGE="${BASE_IMAGE:-/opt/ctf/abc_base.jpg}"
-
-seed=$(tr -d '\n\r' < "$SEED_PATH")
-umask 027
-mkdir -p "$FLAG_ROOT"
-
-txt_flag="$($VMRUNNER_BIN -seed "$seed" -template 'flag{text+<hmac>_txt}' 1)"
-img_flag="$($VMRUNNER_BIN -seed "$seed" -template 'flag{lol--<hmac>_img}' 2)"
-
-printf '%s\n' "$txt_flag" > "$FLAG_ROOT/nope.txt"
-
-if [ -f "$BASE_IMAGE" ]; then
-  cp "$BASE_IMAGE" "$FLAG_ROOT/yep.jpg"
-  chmod u+w "$FLAG_ROOT/yep.jpg"
-else
-  : > "$FLAG_ROOT/yep.jpg"
-fi
-printf '%s\n' "$img_flag" >> "$FLAG_ROOT/yep.jpg"
-
-chmod 0640 "$FLAG_ROOT/nope.txt" "$FLAG_ROOT/yep.jpg"
-```
-
-Important details:
-
-- If the maker UI says question 1 uses `flag{text+<hmac>_txt}`, the guest script
-  must use exactly `flag{text+<hmac>_txt}` for question `1`.
-- `flag{text+<hmac>_txt}` and `flag{txt+<hmac>_txt}` are different.
-- `printf '%s\n' "$value"` is safer than `echo $value`.
-- If you use `$BASE_IMAGE`, define `BASE_IMAGE`, otherwise `set -u` will make
-  the script exit before writing files.
-- If you set `FLAG_ROOT=/home/ctf`, make it writable by the service user:
-
-```sh
-install -d -o ctf -g ctf -m 2775 /home/ctf
-adduser vmrunner ctf 2>/dev/null || true
-```
-
-The default `/var/lib/vmrunner/challenges` avoids writing into the login user's
-home directory and is usually easier to reason about.
-
-## 6. Test Guest Provisioning Before Shutdown
-
-Still inside the booted guest, create a fake seed and run the script manually:
-
-```sh
-install -d -o vmrunner -g vmrunner -m 0750 /run/vmrunner
-printf '746573742d73656564' > /run/vmrunner/seed
-chown vmrunner:vmrunner /run/vmrunner/seed
-chmod 0400 /run/vmrunner/seed
-
-su vmrunner -s /bin/sh -c 'SEED_PATH=/run/vmrunner/seed /usr/local/bin/place_flags.sh'
-```
-
-For the example above, verify as the `ctf` user:
-
-```sh
-su - ctf
-```
-example:
-
-```sh
-cat /var/lib/vmrunner/challenges/nope.txt             # /tmp/vmrunner-challenges/
-strings /var/lib/vmrunner/challenges/yep.jpg | tail
-```
-
-If this fails now, it will fail in VMRunner too. Fix it before uploading the
-qcow2.
-
-## 7. Verify Boot Service
-
-Check that the service is installed and enabled:
-
-```sh
-ls -l /etc/init.d/vmrunner
-rc-update show | grep vmrunner
-rc-service vmrunner status
-```
-
-The service mounts the VMRunner runtime share at `/mnt/vmrunner`, copies
-`/mnt/vmrunner/seed` to `/run/vmrunner/seed`, then runs `place_flags.sh` as the
-restricted `vmrunner` user.
-
-During manual provisioning, `/mnt/vmrunner/seed` will not exist unless the disk
-is being launched by the VMRunner server. Use the fake-seed manual test above
-for local validation. If you want to test the service itself before upload, make
-a temporary runtime seed:
-
-```sh
-mkdir -p /mnt/vmrunner
-printf '746573742d73656564' > /mnt/vmrunner/seed
-/etc/init.d/vmrunner restart
-```
-
-## 8. Shut Down And Upload
-
-Shut down the guest cleanly:
-
-```sh
+ERASE_DISKS=/dev/vda KERNELOPTS='quiet console=ttyS0,115200' \
+  setup-disk -m sys -s 0 /dev/vda
 poweroff
 ```
 
-Start VMRunner:
+Wait for QEMU to exit. This installs the OS on disk rather than leaving changes
+only in the live environment.
 
-```sh
-go run ./cmd/server
-```
+## 3. Embed VMRunner (host, then installed guest)
 
-Open the maker UI, upload `data/ctfs/my-alpine/base.qcow2`, and create
-questions:
-
-| Question | Name | Validation | Flag format |
-| --- | --- | --- | --- |
-| 1 | text | HMAC | `flag{text+<hmac>_txt}` |
-| 2 | img | HMAC | `flag{lol--<hmac>_img}` |
-| 3 | flag | Static | `flag_content` |
-
-The maker UI saves a CTF JSON under `data/ctfs/` with a generated ID like
-`lab-e-f5QXXy`.
-
-## 9. Launch And Solve
-
-Open the CTF from the dashboard. The solve page shows the VM console, not a
-separate file browser. Inside the VM as the `ctf` user, inspect the files you
-created:
-
-```sh
-find /var/lib/vmrunner/challenges -maxdepth 2 -type f
-cat /var/lib/vmrunner/challenges/nope.txt
-strings /var/lib/vmrunner/challenges/yep.jpg | tail
-```
-
-Submit the discovered flags in the web UI.
-
-## Debian Or Ubuntu Fallback
-
-Use this path for Debian, Ubuntu, or other systemd guests.
-
-Boot the installed disk with the host share:
+Boot the installed disk with the provisioning share:
 
 ```sh
 scripts/install-iso-qcow2.sh \
-  --disk image.qcow2 \
-  --mode boot \
-  --display vnc \
-  --share guest-share \
-  --net user
+  --disk build/alpine.qcow2 --mode boot \
+  --display vnc --share guest-share --net user
 ```
 
-Inside the guest as root:
+Log in as root in the installed OS, then run:
 
 ```sh
 mkdir -p /mnt/share
-modprobe 9pnet_virtio 2>/dev/null || true
+modprobe 9pnet_virtio
 mount -t 9p -o trans=virtio,version=9p2000.L share /mnt/share
-
-groupadd -f ctf
-id -u ctf >/dev/null 2>&1 || useradd -m -s /bin/bash -g ctf ctf
-printf '%s\n' 'ctf:ctf' | chpasswd
-
-id -u vmrunner >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin vmrunner
-usermod -aG ctf vmrunner
-
-apt-get update
-apt-get install -y binutils
-
-install -o vmrunner -g vmrunner -m 0500 /mnt/share/vmrunner /usr/local/bin/vmrunner
-install -o vmrunner -g vmrunner -m 0500 /mnt/share/place_flags.sh /usr/local/bin/place_flags.sh
-install -m 0644 /mnt/share/vmrunner.service /etc/systemd/system/vmrunner.service
-install -d -o vmrunner -g ctf -m 2750 /var/lib/vmrunner/challenges
-
-systemctl daemon-reload
-systemctl enable vmrunner.service
+sh /mnt/share/provision_alpine.sh
 ```
 
-For serial login in Debian/Ubuntu guests:
+The script creates the `ctf` account (password `ctf`), a restricted `vmrunner`
+service account, serial login, and an enabled OpenRC service. It installs the
+helper and flag script as `vmrunner:vmrunner` with mode `0500`, and prepares
+`/home/ctf` as `vmrunner:ctf` with mode `2750`.
+
+Verify the installation:
 
 ```sh
-mkdir -p /etc/systemd/system/serial-getty@ttyS0.service.d
-cat >/etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf <<'EOF'
-[Service]
-ExecStart=
-ExecStart=-/sbin/agetty --autologin ctf --keep-baud 115200,38400,9600 %I $TERM
-EOF
-systemctl enable serial-getty@ttyS0.service
-```
-
-Then edit `/usr/local/bin/place_flags.sh`, run the fake-seed manual test from
-step 6, shut down, upload the qcow2 in the maker UI, and create matching
-question definitions.
-
-## Troubleshooting
-
-### `vmrunner binary not found or not executable`
-
-The qcow2 was not provisioned with `/usr/local/bin/vmrunner`, or it is not
-executable by the `vmrunner` user. Fix inside the guest:
-
-```sh
-mount -t 9p -o trans=virtio,version=9p2000.L share /mnt/share
-install -o vmrunner -g vmrunner -m 0500 /mnt/share/vmrunner /usr/local/bin/vmrunner
-ls -l /usr/local/bin/vmrunner
-```
-
-### Files Do Not Appear In The Solve VM
-
-Check these in order:
-
-```sh
-rc-service vmrunner status 2>/dev/null || systemctl status vmrunner.service
-ls -l /run/vmrunner/seed
+id ctf
+id vmrunner
 ls -l /usr/local/bin/vmrunner /usr/local/bin/place_flags.sh
-find /var/lib/vmrunner/challenges -maxdepth 2 -type f -ls
+rc-update show | grep vmrunner
 ```
 
-Most causes are:
+## 4. Configure and check the challenge (guest)
 
-- the service was never enabled
-- `/usr/local/bin/vmrunner` is missing
-- `place_flags.sh` exits because `BASE_IMAGE` or another variable is undefined
-- `FLAG_ROOT` is not writable by the service user
-- the flag format in the maker UI does not exactly match the guest script
+Edit `/usr/local/bin/place_flags.sh` as root to define your challenge files.
+The shipped script writes:
 
-### 9p Mount Fails
+| Question number | File | HMAC template |
+| --- | --- | --- |
+| 1 | `/home/ctf/nope.txt` | `flag{txt+<hmac>_txt}` |
+| 2 | `/home/ctf/yep.jpg` | `flag{lol--<hmac>_img}` |
 
-Make sure the VM was started with `--share guest-share`. Then inside the guest:
+Use these exact question numbers and templates in the maker UI. Question numbers
+are the helper's flag-generation inputs; API question IDs are generated separately.
+The demo `.jpg` contains flag text; replace it with a real challenge asset if needed.
+
+Test generation with a temporary seed:
 
 ```sh
-modprobe 9pnet_virtio 2>/dev/null || true
-mount -t 9p -o trans=virtio,version=9p2000.L share /mnt/share
+install -d -o vmrunner -g vmrunner -m 0750 /run/vmrunner
+printf '%s\n' '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' > /run/vmrunner/seed
+chown vmrunner:vmrunner /run/vmrunner/seed
+chmod 0400 /run/vmrunner/seed
+su -s /bin/sh -c /usr/local/bin/place_flags.sh vmrunner
+su -s /bin/sh -c 'cat /home/ctf/nope.txt; test ! -r /run/vmrunner/seed && test ! -r /usr/local/bin/vmrunner' ctf
 ```
 
-If the OS does not support virtio 9p, use another copy method during
-provisioning, such as `scp`, but keep the VMRunner runtime 9p mount support in
-the final image if you need dynamic HMAC flags.
+The flag must be readable and the final permission checks must exit successfully.
+Remove the test outputs before shutting down:
+
+```sh
+rm -f /home/ctf/nope.txt /home/ctf/yep.jpg
+rm -rf /run/vmrunner
+passwd -l root
+sync
+poweroff
+```
+
+Finish any root-only configuration before locking root. Wait for QEMU to exit
+before inspecting or uploading the disk:
+
+```sh
+qemu-img info build/alpine.qcow2
+qemu-img check build/alpine.qcow2
+```
+
+## 5. Upload and verify (web interface)
+
+1. Start the server with `go run ./cmd/server`, using the repository's `.env`
+   configuration described in [DEPLOY.md](DEPLOY.md).
+2. Register an account, open `/maker/`, and upload `build/alpine.qcow2`.
+   Any account can create and solve CTFs.
+3. Add matching HMAC questions, choose terminal mode, and make the CTF public
+   and published. Its schedule must allow solver access.
+4. Launch a session and log into the guest as `ctf` / `ctf`. Confirm the
+   `placing VMRunner flags` boot step succeeds, then inspect the challenge files.
+5. From the guest console, check that these commands succeed:
+   ```sh
+   test ! -r /mnt/vmrunner/seed
+   test ! -r /run/vmrunner/seed
+   test ! -r /usr/local/bin/vmrunner
+   ```
+6. Check that a wrong answer is rejected and the generated flag is accepted.
+   Reading the complete flag in the terminal may trigger automatic scoring;
+   use `od -An -tx1 /home/ctf/nope.txt` and decode it outside the console to test
+   manual submission specifically.
+7. Stop the session, log out, and solve with a second account. Confirm the new
+   session produces a different flag and the owner can view both scores.
+
+At runtime, the service mounts the `vmrunner` 9p share, copies the seed into
+private storage, unmounts the share, and generates flags as the restricted user.
+The provisioning share uses a separate tag, `share`. A manual fake-seed test
+checks the generator; the full service needs the server's runtime share.
+
+## Other guests and troubleshooting
+
+For Ubuntu/systemd, `scripts/build-demo-qcow2.sh` builds an embedded cloud image
+using `virt-customize`; it requires Go, QEMU, wget, and libguestfs tools. For a
+manual installation, use `guest-share/vmrunner.service`, equivalent account and
+file permissions, and an enabled serial getty. Its flag directory is
+`/var/lib/vmrunner/challenges`. The fresh-image browser test covered Alpine/OpenRC;
+Ubuntu/systemd has not received that same runtime validation.
+
+If files are missing, inspect the boot output, verify the helper and script are
+installed and executable by `vmrunner`, and check that the output directory is
+writable by that user. If answers fail, compare question numbers and templates
+exactly. Existing images need the updated guest service installed to receive the
+seed-share fix; updating the repository alone does not patch a qcow2.

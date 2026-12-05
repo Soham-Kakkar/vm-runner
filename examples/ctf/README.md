@@ -1,6 +1,7 @@
 # Guest Example Artifacts
 
-This directory contains the reference guest-side setup for VMRunner-backed CTFs.
+The reference guest-side setup for VMRunner-backed CTFs lives in `guest-share/`
+at the repository root.
 For the full ISO-to-working-CTF procedure, read `docs/ISO_TO_QCOW2.md` from the
 repository root.
 
@@ -15,7 +16,8 @@ Expected runtime layout inside the guest:
 - `vmrunner` installed at `/usr/local/bin/vmrunner`
 - `place_flags.sh` installed at `/usr/local/bin/place_flags.sh`
 - server seed exposed by QEMU as the `vmrunner` 9p mount tag
-- service-mounted seed source at `/mnt/vmrunner/seed`
+- seed source temporarily mounted at `/mnt/vmrunner/seed` during bootstrap;
+  the service unmounts the share after copying it
 - private seed copy at `/run/vmrunner/seed`, owned by `vmrunner`
 - flag output directory owned by `vmrunner:ctf` at `/var/lib/vmrunner/challenges`
 - optional base image asset at `/opt/ctf/abc_base.jpg` (readable by `vmrunner`)

@@ -16,13 +16,22 @@ start() {
 	if ! grep -qs " /mnt/vmrunner " /proc/mounts; then
 		mount -t 9p -o trans=virtio,version=9p2000.L vmrunner /mnt/vmrunner
 	fi
-	cp /mnt/vmrunner/seed /run/vmrunner/seed
+	if ! cp /mnt/vmrunner/seed /run/vmrunner/seed; then
+		umount /mnt/vmrunner
+		eend 1 "unable to copy the session seed"
+		return 1
+	fi
+	# Guest and host account IDs can overlap. Detach the host share so the
+	# student cannot read the original seed or session metadata through 9p.
+	if ! umount /mnt/vmrunner; then
+		eend 1 "unable to detach the session seed share"
+		return 1
+	fi
 	chown vmrunner:vmrunner /run/vmrunner/seed
 	chmod 0400 /run/vmrunner/seed
 	VMRUNNER_BIN="${VMRUNNER_BIN:-/usr/local/bin/vmrunner}" \
 	SEED_PATH="${SEED_PATH:-/run/vmrunner/seed}" \
 	FLAG_ROOT="$flag_root" \
-		start-stop-daemon --start --exec /usr/local/bin/place_flags.sh \
-			--chuid vmrunner:ctf --wait 1000
+		su -s /bin/sh -c 'exec /usr/local/bin/place_flags.sh' vmrunner
 	eend $?
 }
