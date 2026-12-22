@@ -8,13 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"vm-runner/internal/storage"
+	domain "github.com/Soham-Kakkar/vm-runner/ctf"
+	"github.com/Soham-Kakkar/vm-runner/storage"
 )
 
 func TestCTFAvailabilityRoutes(t *testing.T) {
 	store := storage.NewFileStore(t.TempDir())
 	past, future := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
-	ctfs := []storage.CTF{
+	ctfs := []domain.CTF{
 		{ID: "open", Status: "published", Visibility: "public", StartTime: &past, EndTime: &future},
 		{ID: "draft", Status: "draft", Visibility: "public"},
 		{ID: "disabled", Status: "disabled", Visibility: "public"},
@@ -24,7 +25,7 @@ func TestCTFAvailabilityRoutes(t *testing.T) {
 	}
 	for _, ctf := range ctfs {
 		ctf.Maker = "builder"
-		ctf.Challenges = []storage.Challenge{{ID: ctf.ID + "-question"}}
+		ctf.Challenges = []domain.Challenge{{ID: ctf.ID + "-question"}}
 		if err := store.CreateCTF(ctf); err != nil {
 			t.Fatal(err)
 		}

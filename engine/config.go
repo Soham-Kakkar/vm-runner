@@ -1,0 +1,47 @@
+package engine
+
+import (
+	"errors"
+	"time"
+
+	"github.com/Soham-Kakkar/vm-runner/ctf"
+)
+
+// Store provides challenge data, scores, telemetry and session persistence.
+// Methods must support concurrent calls.
+type Store interface {
+	GetChallenge(id string) (ctf.Challenge, error)
+	GetCTF(id string) (ctf.CTF, error)
+	AppendTelemetry(ctfID string, event ctf.TelemetryEvent) error
+	IncrementScore(ctfID, userID string) (ctf.Scoreboard, error)
+	SaveSession(session ctf.Session) error
+	DeleteSession(id string) error
+	ListSessions() ([]ctf.Session, error)
+}
+
+// Runtime is an active VM. Output and Errors must remain valid until Done closes.
+type Runtime interface {
+	Stop() error
+	SendInput(string) (int, error)
+	Done() <-chan struct{}
+	Output() <-chan []byte
+	Errors() <-chan error
+	GetVNCPort() int
+}
+
+// Config supplies the host application's policy and runtime dependencies.
+type Config struct {
+	Secret     []byte
+	RuntimeDir string
+	Limits     ResourceLimits
+	// Authorize is called on launch and during live sessions. Nil permits public,
+	// published CTFs within their schedule for nonempty authenticated identities.
+	Authorize func(userID string, definition ctf.CTF, now time.Time) error
+	// LaunchVM defaults to the bundled QEMU backend.
+	LaunchVM func(ctf.VMConfig, string) (Runtime, error)
+	// FlagFound receives solve notifications. A full channel drops the event;
+	// scoring and telemetry are recorded independently.
+	FlagFound chan<- FlagFoundEvent
+}
+
+var ErrCTFUnavailable = errors.New("this CTF is not currently available")

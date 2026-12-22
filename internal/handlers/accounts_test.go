@@ -10,8 +10,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"vm-runner/internal/service"
-	"vm-runner/internal/storage"
+	domain "github.com/Soham-Kakkar/vm-runner/ctf"
+	"github.com/Soham-Kakkar/vm-runner/internal/service"
+	"github.com/Soham-Kakkar/vm-runner/storage"
 )
 
 func TestRegularAccountsCanCreateManageAndSolveCTFs(t *testing.T) {
@@ -40,7 +41,11 @@ func TestRegularAccountsCanCreateManageAndSolveCTFs(t *testing.T) {
 		}
 		cookies[username] = &http.Cookie{Name: authCookie, Value: token}
 	}
-	sm := service.NewSessionManager(store, nil)
+	t.Setenv("VMRUNNER_SECRET", "test-secret")
+	sm, err := service.NewSessionManager(store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(sm.Close)
 	mux := http.NewServeMux()
 	NewHTTPHandler(store, sm, a).RegisterRoutes(mux)
@@ -91,14 +96,14 @@ func TestRegularAccountsCanCreateManageAndSolveCTFs(t *testing.T) {
 		}
 		return result.ImagePath
 	}
-	create := func(user, image string) storage.CTF {
+	create := func(user, image string) domain.CTF {
 		t.Helper()
-		w := request(user, "POST", "/api/ctfs", storage.CTF{
+		w := request(user, "POST", "/api/ctfs", domain.CTF{
 			Title: user + "'s CTF", Maker: "forged-owner", OwnerID: "forged-owner", Visibility: "public", Status: "draft",
-			VMConfig:   storage.VMConfig{ImagePath: image},
-			Challenges: []storage.Challenge{{Title: "First question", Validator: "static", Flag: "flag{answer}"}},
+			VMConfig:   domain.VMConfig{ImagePath: image},
+			Challenges: []domain.Challenge{{Title: "First question", Validator: "static", Flag: "flag{answer}"}},
 		}, http.StatusCreated)
-		var ctf storage.CTF
+		var ctf domain.CTF
 		if err := json.Unmarshal(w.Body.Bytes(), &ctf); err != nil {
 			t.Fatal(err)
 		}
@@ -112,9 +117,9 @@ func TestRegularAccountsCanCreateManageAndSolveCTFs(t *testing.T) {
 	}
 	aliceImage, bobImage := upload("alice"), upload("bob")
 	aliceCTF, bobCTF := create("alice", aliceImage), create("bob", bobImage)
-	request("alice", "POST", "/api/ctfs", storage.CTF{Title: "Borrowed", VMConfig: storage.VMConfig{ImagePath: bobImage}}, http.StatusForbidden)
-	request("alice", "POST", "/api/ctfs", storage.CTF{Title: "Server path", VMConfig: storage.VMConfig{ImagePath: "/srv/private/base.qcow2"}}, http.StatusForbidden)
-	question := storage.Challenge{CTFID: aliceCTF.ID, Title: "Second question", Flag: "flag{second}"}
+	request("alice", "POST", "/api/ctfs", domain.CTF{Title: "Borrowed", VMConfig: domain.VMConfig{ImagePath: bobImage}}, http.StatusForbidden)
+	request("alice", "POST", "/api/ctfs", domain.CTF{Title: "Server path", VMConfig: domain.VMConfig{ImagePath: "/srv/private/base.qcow2"}}, http.StatusForbidden)
+	question := domain.Challenge{CTFID: aliceCTF.ID, Title: "Second question", Flag: "flag{second}"}
 	request("alice", "POST", "/api/challenges", question, http.StatusCreated)
 	request("bob", "POST", "/api/challenges", question, http.StatusForbidden)
 	for _, action := range []string{"publish", "disable"} {

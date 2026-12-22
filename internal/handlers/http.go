@@ -10,26 +10,30 @@ import (
 	"strings"
 	"time"
 
-	"vm-runner/internal/service"
-	"vm-runner/internal/storage"
+	domain "github.com/Soham-Kakkar/vm-runner/ctf"
+	"github.com/Soham-Kakkar/vm-runner/engine"
+	"github.com/Soham-Kakkar/vm-runner/internal/service"
+	"github.com/Soham-Kakkar/vm-runner/storage"
 )
 
 type HTTPHandler struct {
-	challengeStore *storage.FileStore
-	sessionManager *service.SessionManager
+	store          *storage.FileStore
+	sessionManager *engine.SessionManager
 	auth           *Auth
 }
 
 const maxQCOW2UploadBytes = 40 << 30
 
-func NewHTTPHandler(cs *storage.FileStore, sm *service.SessionManager, auth ...*Auth) *HTTPHandler {
-	var a *Auth
+func NewHTTPHandler(store *storage.FileStore, sm *engine.SessionManager, auth ...*Auth) *HTTPHandler {
+	var authenticator *Auth
+
 	if len(auth) > 0 {
-		a = auth[0]
+		authenticator = auth[0]
 	} else {
-		a = NewAuth(cs)
+		authenticator = NewAuth(store)
 	}
-	return &HTTPHandler{challengeStore: cs, sessionManager: sm, auth: a}
+
+	return &HTTPHandler{store: store, sessionManager: sm, auth: authenticator}
 }
 
 func (h *HTTPHandler) RegisterRoutes(mux *http.ServeMux) {
@@ -56,6 +60,7 @@ func (h *HTTPHandler) handleAuth(w http.ResponseWriter, r *http.Request) {
 	if !h.auth.available(w) || !h.auth.checkOrigin(w, r) {
 		return
 	}
+
 	w.Header().Set("Cache-Control", "no-store")
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	var req struct {
@@ -64,16 +69,19 @@ func (h *HTTPHandler) handleAuth(w http.ResponseWriter, r *http.Request) {
 		Name       string `json:"name"`
 		ExternalID string `json:"id"`
 	}
+
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 
 	req.Username = strings.TrimSpace(req.Username)
+
 	if len(req.Password) > 72 {
 		http.Error(w, "password must be at most 72 bytes", http.StatusBadRequest)
 		return
 	}
+
 	if req.Username == "" || req.Password == "" {
 		http.Error(w, "username and password are required", http.StatusBadRequest)
 		return
@@ -87,7 +95,7 @@ func (h *HTTPHandler) handleAuth(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		user := storage.User{Username: req.Username, Name: req.Name, ExternalID: req.ExternalID, Role: "user"}
-		if err := h.challengeStore.CreateUser(user, req.Password); err != nil {
+		if err := h.store.CreateUser(user, req.Password); err != nil {
 			if errors.Is(err, storage.ErrUserExists) {
 				http.Error(w, "user already exists", http.StatusConflict)
 			} else {
@@ -100,7 +108,8 @@ func (h *HTTPHandler) handleAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := h.challengeStore.AuthenticateUser(req.Username, req.Password)
+	user, err := h.store.AuthenticateUser(req.Username, req.Password)
+
 	if err != nil {
 		if errors.Is(err, storage.ErrInvalidCredentials) {
 			http.Error(w, "invalid username or password", http.StatusUnauthorized)
@@ -110,12 +119,15 @@ func (h *HTTPHandler) handleAuth(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+
 	token, err := h.auth.issue(user.Username)
+
 	if err != nil {
 		log.Printf("token signing failed: %v", err)
 		http.Error(w, "unable to sign in; please try again", http.StatusServiceUnavailable)
 		return
 	}
+
 	h.auth.setCookie(w, token, int(tokenLifetime.Seconds()))
 	writeJSON(w, http.StatusOK, map[string]any{"status": "logged-in", "user": publicUser(user)})
 }
@@ -125,36 +137,46 @@ func (h *HTTPHandler) handleHealth(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (h *HTTPHandler) handleQCOW2Upload(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.requireUser(w, r)
+
 	if !ok {
 		return
 	}
+
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+
 	r.Body = http.MaxBytesReader(w, r.Body, maxQCOW2UploadBytes)
+
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
 		http.Error(w, fmt.Sprintf("invalid upload: %v", err), http.StatusBadRequest)
 		return
 	}
+
 	defer r.MultipartForm.RemoveAll()
 
 	file, header, err := r.FormFile("image")
+
 	if err != nil {
 		file, header, err = r.FormFile("qcow2")
 	}
+
 	if err != nil {
 		http.Error(w, "qcow2 file field is required", http.StatusBadRequest)
 		return
 	}
+
 	defer file.Close()
 
-	path, err := h.challengeStore.SaveUploadedQCOW2(file, header.Filename, user.Username)
+	path, err := h.store.SaveUploadedQCOW2(file, header.Filename, user.Username)
+
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -168,19 +190,21 @@ func (h *HTTPHandler) handleQCOW2Upload(w http.ResponseWriter, r *http.Request) 
 
 func (h *HTTPHandler) handleCTFs(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.requireUser(w, r)
+
 	if !ok {
 		return
 	}
+
 	switch r.Method {
 	case http.MethodGet:
-		ctfs, err := h.challengeStore.ListCTFs()
+		ctfs, err := h.store.ListCTFs()
 		if err != nil {
 			http.Error(w, "failed to list ctfs", http.StatusInternalServerError)
 			return
 		}
 		writeJSON(w, http.StatusOK, filterCTFsForUser(ctfs, user))
 	case http.MethodPost:
-		var ctf storage.CTF
+		var ctf domain.CTF
 		if err := json.NewDecoder(r.Body).Decode(&ctf); err != nil {
 			http.Error(w, "invalid request body", http.StatusBadRequest)
 			return
@@ -190,26 +214,26 @@ func (h *HTTPHandler) handleCTFs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ctf.Title = strings.TrimSpace(ctf.Title)
-		ctfID, err := h.challengeStore.GenerateUniqueCTFID(ctf.Title)
+		ctfID, err := h.store.GenerateUniqueCTFID(ctf.Title)
 		if err != nil {
 			http.Error(w, "failed to generate ctf id", http.StatusInternalServerError)
 			return
 		}
 		ctf.ID = ctfID
-		vmConfig, err := storage.NormalizeMakerVMConfig(ctf.VMConfig)
+		vmConfig, err := domain.NormalizeMakerVMConfig(ctf.VMConfig)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		ctf.VMConfig = vmConfig
-		if !isAdmin(user) && !h.challengeStore.UserOwnsUploadedQCOW2(vmConfig.ImagePath, user.Username) {
+		if !isAdmin(user) && !h.store.UserOwnsUploadedQCOW2(vmConfig.ImagePath, user.Username) {
 			http.Error(w, "select an image uploaded by your account", http.StatusForbidden)
 			return
 		}
-		ctf.Status = normalizeCTFStatus(ctf.Status, storage.CTFStatusDraft)
+		ctf.Status = normalizeCTFStatus(ctf.Status, domain.CTFStatusDraft)
 		ctf.CreatedAt = time.Now().UTC()
 		ctf.UpdatedAt = ctf.CreatedAt
-		ctf.Visibility = normalizeCTFVisibility(ctf.Visibility, storage.CTFVisibilityPrivate)
+		ctf.Visibility = normalizeCTFVisibility(ctf.Visibility, domain.CTFVisibilityPrivate)
 		if err := validateCTFSchedule(ctf); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -223,7 +247,7 @@ func (h *HTTPHandler) handleCTFs(w http.ResponseWriter, r *http.Request) {
 			}
 			// New questions always receive an ID generated by the server.
 			ctf.Challenges[i].ID = ""
-			challenge, err := storage.NormalizeChallengeForMaker(ctf.Challenges[i], ctf.VMConfig)
+			challenge, err := domain.NormalizeChallengeForMaker(ctf.Challenges[i], ctf.VMConfig)
 			if err != nil {
 				log.Printf("question id generation failed: %v", err)
 				http.Error(w, "unable to create question; please try again", http.StatusServiceUnavailable)
@@ -234,7 +258,7 @@ func (h *HTTPHandler) handleCTFs(w http.ResponseWriter, r *http.Request) {
 			ctf.Challenges[i].CreatedAt = ctf.CreatedAt
 			ctf.Challenges[i].UpdatedAt = ctf.CreatedAt
 		}
-		if err := h.challengeStore.CreateCTF(ctf); err != nil {
+		if err := h.store.CreateCTF(ctf); err != nil {
 			http.Error(w, "failed to create ctf", http.StatusInternalServerError)
 			return
 		}
@@ -246,20 +270,25 @@ func (h *HTTPHandler) handleCTFs(w http.ResponseWriter, r *http.Request) {
 
 func (h *HTTPHandler) handleCTFActions(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.requireUser(w, r)
+
 	if !ok {
 		return
 	}
+
 	trimmed := strings.TrimPrefix(r.URL.Path, "/api/ctfs/")
 	parts := strings.Split(strings.Trim(trimmed, "/"), "/")
+
 	if len(parts) < 1 || parts[0] == "" {
 		http.NotFound(w, r)
 		return
 	}
+
 	ctfID := parts[0]
+
 	if len(parts) == 1 {
 		switch r.Method {
 		case http.MethodGet:
-			ctf, err := h.challengeStore.GetCTF(ctfID)
+			ctf, err := h.store.GetCTF(ctfID)
 			if err != nil {
 				http.Error(w, "ctf not found", http.StatusNotFound)
 				return
@@ -279,11 +308,13 @@ func (h *HTTPHandler) handleCTFActions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	action := parts[1]
-	ctf, err := h.challengeStore.GetCTF(ctfID)
+	ctf, err := h.store.GetCTF(ctfID)
+
 	if err != nil {
 		http.Error(w, "ctf not found", http.StatusNotFound)
 		return
 	}
+
 	switch action {
 	case "publish":
 		if !canEditCTFUser(user, ctf) {
@@ -295,9 +326,9 @@ func (h *HTTPHandler) handleCTFActions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		previousUpdate := ctf.UpdatedAt
-		ctf.Status = storage.CTFStatusPublished
+		ctf.Status = domain.CTFStatusPublished
 		ctf.UpdatedAt = time.Now().UTC()
-		if err := h.challengeStore.UpdateCTF(ctf, previousUpdate); err != nil {
+		if err := h.store.UpdateCTF(ctf, previousUpdate); err != nil {
 			if errors.Is(err, storage.ErrCTFConflict) {
 				http.Error(w, err.Error(), http.StatusConflict)
 				return
@@ -316,9 +347,9 @@ func (h *HTTPHandler) handleCTFActions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		previousUpdate := ctf.UpdatedAt
-		ctf.Status = storage.CTFStatusDisabled
+		ctf.Status = domain.CTFStatusDisabled
 		ctf.UpdatedAt = time.Now().UTC()
-		if err := h.challengeStore.UpdateCTF(ctf, previousUpdate); err != nil {
+		if err := h.store.UpdateCTF(ctf, previousUpdate); err != nil {
 			if errors.Is(err, storage.ErrCTFConflict) {
 				http.Error(w, err.Error(), http.StatusConflict)
 				return
@@ -336,7 +367,7 @@ func (h *HTTPHandler) handleCTFActions(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "only the ctf creator can view telemetry", http.StatusForbidden)
 			return
 		}
-		events, err := h.challengeStore.ListTelemetry(ctfID)
+		events, err := h.store.ListTelemetry(ctfID)
 		if err != nil {
 			http.Error(w, "failed to load telemetry", http.StatusInternalServerError)
 			return
@@ -351,7 +382,7 @@ func (h *HTTPHandler) handleCTFActions(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "only the ctf creator can view scores", http.StatusForbidden)
 			return
 		}
-		scores, err := h.challengeStore.GetScores(ctfID)
+		scores, err := h.store.GetScores(ctfID)
 		if err != nil {
 			http.Error(w, "failed to load scores", http.StatusInternalServerError)
 			return
@@ -363,25 +394,29 @@ func (h *HTTPHandler) handleCTFActions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *HTTPHandler) handleUpdateCTF(w http.ResponseWriter, r *http.Request, ctfID string, user *storage.User) {
-	existing, err := h.challengeStore.GetCTF(ctfID)
+	existing, err := h.store.GetCTF(ctfID)
+
 	if err != nil {
 		http.Error(w, "ctf not found", http.StatusNotFound)
 		return
 	}
+
 	if !canEditCTFUser(user, existing) {
 		http.Error(w, "only the ctf creator can edit this ctf", http.StatusForbidden)
 		return
 	}
 
-	var req storage.CTF
+	var req domain.CTF
+
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 
 	updated, err := normalizeCTFUpdate(existing, req)
+
 	if err != nil {
-		if errors.Is(err, storage.ErrChallengeIDGeneration) {
+		if errors.Is(err, domain.ErrChallengeIDGeneration) {
 			log.Printf("question id generation failed: %v", err)
 			http.Error(w, "unable to create question; please try again", http.StatusServiceUnavailable)
 			return
@@ -389,14 +424,17 @@ func (h *HTTPHandler) handleUpdateCTF(w http.ResponseWriter, r *http.Request, ct
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+
 	updated.Maker = existing.Maker
 	updated.OwnerID = existing.OwnerID
+
 	if !isAdmin(user) && updated.VMConfig.ImagePath != existing.VMConfig.ImagePath &&
-		!h.challengeStore.UserOwnsUploadedQCOW2(updated.VMConfig.ImagePath, user.Username) {
+		!h.store.UserOwnsUploadedQCOW2(updated.VMConfig.ImagePath, user.Username) {
 		http.Error(w, "select an image uploaded by your account", http.StatusForbidden)
 		return
 	}
-	if err := h.challengeStore.UpdateCTF(updated, existing.UpdatedAt); err != nil {
+
+	if err := h.store.UpdateCTF(updated, existing.UpdatedAt); err != nil {
 		if errors.Is(err, storage.ErrCTFConflict) {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
@@ -404,22 +442,25 @@ func (h *HTTPHandler) handleUpdateCTF(w http.ResponseWriter, r *http.Request, ct
 		http.Error(w, "failed to update ctf", http.StatusInternalServerError)
 		return
 	}
+
 	writeJSON(w, http.StatusOK, updated)
 }
 
 func (h *HTTPHandler) handleChallenges(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.requireUser(w, r)
+
 	if !ok {
 		return
 	}
+
 	switch r.Method {
 	case http.MethodGet:
-		ctfs, err := h.challengeStore.ListCTFs()
+		ctfs, err := h.store.ListCTFs()
 		if err != nil {
 			http.Error(w, "failed to list challenges", http.StatusInternalServerError)
 			return
 		}
-		challenges := make([]storage.Challenge, 0)
+		challenges := make([]domain.Challenge, 0)
 		for _, ctf := range filterCTFsForUser(ctfs, user) {
 			challenges = append(challenges, ctf.Challenges...)
 		}
@@ -431,7 +472,7 @@ func (h *HTTPHandler) handleChallenges(w http.ResponseWriter, r *http.Request) {
 		})
 		writeJSON(w, http.StatusOK, challenges)
 	case http.MethodPost:
-		var challenge storage.Challenge
+		var challenge domain.Challenge
 		if err := json.NewDecoder(r.Body).Decode(&challenge); err != nil {
 			http.Error(w, "invalid request body", http.StatusBadRequest)
 			return
@@ -440,7 +481,7 @@ func (h *HTTPHandler) handleChallenges(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "ctf_id and question name are required", http.StatusBadRequest)
 			return
 		}
-		ctf, err := h.challengeStore.GetCTF(challenge.CTFID)
+		ctf, err := h.store.GetCTF(challenge.CTFID)
 		if err != nil {
 			http.Error(w, "ctf not found", http.StatusNotFound)
 			return
@@ -449,17 +490,20 @@ func (h *HTTPHandler) handleChallenges(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "only the ctf creator can edit questions", http.StatusForbidden)
 			return
 		}
+
 		challenge.ID = ""
-		challenge, err = storage.NormalizeChallengeForMaker(challenge, ctf.VMConfig)
+		challenge, err = domain.NormalizeChallengeForMaker(challenge, ctf.VMConfig)
 		if err != nil {
 			log.Printf("question id generation failed: %v", err)
 			http.Error(w, "unable to create question; please try again", http.StatusServiceUnavailable)
 			return
 		}
+
 		challenge.CTFID = ctf.ID
 		challenge.CreatedAt = time.Now().UTC()
 		challenge.UpdatedAt = challenge.CreatedAt
-		if err := h.challengeStore.CreateChallenge(challenge.CTFID, challenge); err != nil {
+
+		if err := h.store.CreateChallenge(challenge.CTFID, challenge); err != nil {
 			http.Error(w, "failed to create challenge", http.StatusInternalServerError)
 			return
 		}
@@ -471,9 +515,11 @@ func (h *HTTPHandler) handleChallenges(w http.ResponseWriter, r *http.Request) {
 
 func (h *HTTPHandler) handleSessions(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.requireUser(w, r)
+
 	if !ok {
 		return
 	}
+
 	switch r.Method {
 	case http.MethodPost:
 		h.handleCreateSession(w, r, user)
@@ -494,16 +540,21 @@ func (h *HTTPHandler) handleSessions(w http.ResponseWriter, r *http.Request) {
 
 func (h *HTTPHandler) handleSessionActions(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.requireUser(w, r)
+
 	if !ok {
 		return
 	}
+
 	trimmed := strings.TrimPrefix(r.URL.Path, "/api/sessions/")
 	parts := strings.Split(strings.Trim(trimmed, "/"), "/")
+
 	if len(parts) < 1 || parts[0] == "" {
 		http.NotFound(w, r)
 		return
 	}
+
 	sessionID := parts[0]
+
 	if len(parts) == 1 {
 		if r.Method == http.MethodGet {
 			h.handleGetSession(w, r, sessionID, user)
@@ -512,7 +563,9 @@ func (h *HTTPHandler) handleSessionActions(w http.ResponseWriter, r *http.Reques
 		http.NotFound(w, r)
 		return
 	}
+
 	action := parts[1]
+
 	switch action {
 	case "stop", "end":
 		h.handleStopSession(w, r, sessionID, user)
@@ -528,33 +581,39 @@ func (h *HTTPHandler) handleCreateSession(w http.ResponseWriter, r *http.Request
 		ChallengeID string `json:"challenge_id"`
 		SessionID   string `json:"session_id,omitempty"`
 	}
+
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
+
 	if req.ChallengeID == "" {
 		http.Error(w, "challenge_id is required", http.StatusBadRequest)
 		return
 	}
 
-	challenge, err := h.challengeStore.GetChallenge(req.ChallengeID)
+	challenge, err := h.store.GetChallenge(req.ChallengeID)
+
 	if err != nil {
 
 		http.Error(w, "challenge not found", http.StatusNotFound)
 		return
 	}
-	ctf, err := h.challengeStore.GetCTF(challenge.CTFID)
+
+	ctf, err := h.store.GetCTF(challenge.CTFID)
+
 	if err != nil {
 		http.Error(w, "ctf not found", http.StatusNotFound)
 		return
 	}
+
 	if !canViewCTF(user, ctf) {
 		http.Error(w, "ctf not accessible", http.StatusForbidden)
 		return
 	}
 
 	if req.SessionID != "" {
-		if s, err := h.sessionManager.GetSession(req.SessionID); err == nil && s.Status == storage.SessionStatusActive {
+		if s, err := h.sessionManager.GetSession(req.SessionID); err == nil && s.Status == domain.SessionStatusActive {
 			if s.UserID != user.Username && !isAdmin(user) {
 				http.Error(w, "session belongs to another user", http.StatusForbidden)
 				return
@@ -568,14 +627,14 @@ func (h *HTTPHandler) handleCreateSession(w http.ResponseWriter, r *http.Request
 				writeJSON(w, http.StatusOK, sessionForClient(switched))
 				return
 			}
-			if errors.Is(err, service.ErrChallengeMismatch) {
-				if stopErr := h.sessionManager.EndSession(req.SessionID); stopErr != nil && !errors.Is(stopErr, service.ErrSessionClosed) {
+			if errors.Is(err, engine.ErrChallengeMismatch) {
+				if stopErr := h.sessionManager.EndSession(req.SessionID); stopErr != nil && !errors.Is(stopErr, engine.ErrSessionClosed) {
 					log.Printf("warning: failed to stop mismatched session %s before challenge switch: %v", req.SessionID, stopErr)
 				}
 				req.SessionID = ""
-			} else if errors.Is(err, service.ErrSessionClosed) || errors.Is(err, service.ErrSessionNotFound) {
+			} else if errors.Is(err, engine.ErrSessionClosed) || errors.Is(err, engine.ErrSessionNotFound) {
 				req.SessionID = ""
-			} else if errors.Is(err, service.ErrCTFUnavailable) {
+			} else if errors.Is(err, engine.ErrCTFUnavailable) {
 				http.Error(w, err.Error(), http.StatusForbidden)
 				return
 			} else {
@@ -587,12 +646,13 @@ func (h *HTTPHandler) handleCreateSession(w http.ResponseWriter, r *http.Request
 	}
 
 	session, err := h.sessionManager.StartSessionWithID(req.ChallengeID, req.SessionID, user.Username)
+
 	if err != nil {
-		if errors.Is(err, service.ErrCTFUnavailable) {
+		if errors.Is(err, engine.ErrCTFUnavailable) {
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}
-		if errors.Is(err, service.ErrSessionExists) {
+		if errors.Is(err, engine.ErrSessionExists) {
 			if s, ge := h.sessionManager.GetSession(req.SessionID); ge == nil && (s.UserID == user.Username || isAdmin(user)) {
 				writeJSON(w, http.StatusOK, sessionForClient(s))
 				return
@@ -619,45 +679,55 @@ func (h *HTTPHandler) handleCreateSession(w http.ResponseWriter, r *http.Request
 	})
 }
 
-func sameActiveChallengeSession(session *storage.Session, challengeID string) bool {
+func sameActiveChallengeSession(session *domain.Session, challengeID string) bool {
 	return session != nil &&
-		session.Status == storage.SessionStatusActive &&
+		session.Status == domain.SessionStatusActive &&
 		session.ChallengeID == challengeID
 }
 
 func (h *HTTPHandler) handleGetSession(w http.ResponseWriter, r *http.Request, sessionID string, user *storage.User) {
 	session, err := h.sessionManager.GetSession(sessionID)
+
 	if err != nil {
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
 	}
+
 	if session.UserID != user.Username && !isAdmin(user) {
 		http.Error(w, "session belongs to another user", http.StatusForbidden)
 		return
 	}
+
 	if writeCTFAccessError(w, h.sessionManager.CheckSessionAccess(session.ID)) {
 		return
 	}
+
 	writeJSON(w, http.StatusOK, sessionForClient(session))
 }
 
 func (h *HTTPHandler) handleGetActiveSession(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.requireUser(w, r)
+
 	if !ok {
 		return
 	}
+
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+
 	active := h.sessionManager.GetActiveSessionForUser(user.Username)
+
 	if active == nil || (active.UserID != user.Username && !isAdmin(user)) {
 		writeJSON(w, http.StatusOK, nil)
 		return
 	}
+
 	if writeCTFAccessError(w, h.sessionManager.CheckSessionAccess(active.ID)) {
 		return
 	}
+
 	writeJSON(w, http.StatusOK, sessionForClient(active))
 }
 
@@ -666,21 +736,25 @@ func (h *HTTPHandler) handleStopSession(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+
 	session, err := h.sessionManager.GetSession(sessionID)
+
 	if err != nil {
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
 	}
+
 	if session.UserID != user.Username && !isAdmin(user) {
 		http.Error(w, "session belongs to another user", http.StatusForbidden)
 		return
 	}
+
 	if err := h.sessionManager.EndSession(sessionID); err != nil {
-		if errors.Is(err, service.ErrSessionNotFound) {
+		if errors.Is(err, engine.ErrSessionNotFound) {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return
 		}
-		if errors.Is(err, service.ErrSessionClosed) {
+		if errors.Is(err, engine.ErrSessionClosed) {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
@@ -688,6 +762,7 @@ func (h *HTTPHandler) handleStopSession(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "Unable to stop the VM yet; please try again.", http.StatusServiceUnavailable)
 		return
 	}
+
 	writeJSON(w, http.StatusOK, map[string]string{"status": "stopped"})
 }
 
@@ -696,11 +771,14 @@ func (h *HTTPHandler) handleSubmitAnswer(w http.ResponseWriter, r *http.Request,
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+
 	session, err := h.sessionManager.GetSession(sessionID)
+
 	if err != nil {
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
 	}
+
 	if session.UserID != user.Username && !isAdmin(user) {
 		http.Error(w, "session belongs to another user", http.StatusForbidden)
 		return
@@ -710,21 +788,24 @@ func (h *HTTPHandler) handleSubmitAnswer(w http.ResponseWriter, r *http.Request,
 		Answer      string `json:"answer"`
 		LastCommand string `json:"last_command"`
 	}
+
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
+
 	correct, submission, err := h.sessionManager.SubmitAnswer(sessionID, req.Answer, req.LastCommand)
+
 	if err != nil {
-		if errors.Is(err, service.ErrCTFUnavailable) {
+		if errors.Is(err, engine.ErrCTFUnavailable) {
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}
-		if errors.Is(err, service.ErrSessionNotFound) {
+		if errors.Is(err, engine.ErrSessionNotFound) {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return
 		}
-		if errors.Is(err, service.ErrSessionClosed) {
+		if errors.Is(err, engine.ErrSessionClosed) {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
@@ -732,6 +813,7 @@ func (h *HTTPHandler) handleSubmitAnswer(w http.ResponseWriter, r *http.Request,
 		http.Error(w, "Unable to validate the answer; please try again.", http.StatusServiceUnavailable)
 		return
 	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"is_correct": correct,
 		"submission": submission,
@@ -746,50 +828,60 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	_ = encoder.Encode(payload)
 }
 
-func normalizeCTFUpdate(existing storage.CTF, req storage.CTF) (storage.CTF, error) {
+func normalizeCTFUpdate(existing domain.CTF, req domain.CTF) (domain.CTF, error) {
 	title := strings.TrimSpace(req.Title)
+
 	if title == "" {
-		return storage.CTF{}, fmt.Errorf("ctf title is required")
+		return domain.CTF{}, fmt.Errorf("ctf title is required")
 	}
 
 	vmInput := req.VMConfig
+
 	if strings.TrimSpace(vmInput.ImagePath) == "" {
 		vmInput.ImagePath = existing.VMConfig.ImagePath
 	}
+
 	if strings.TrimSpace(vmInput.DisplayType) == "" {
 		vmInput.DisplayType = existing.VMConfig.DisplayType
 	}
-	vmConfig, err := storage.NormalizeMakerVMConfig(vmInput)
+
+	vmConfig, err := domain.NormalizeMakerVMConfig(vmInput)
+
 	if err != nil {
-		return storage.CTF{}, err
+		return domain.CTF{}, err
 	}
 
 	now := time.Now().UTC()
+
 	if existing.CreatedAt.IsZero() {
 		existing.CreatedAt = now
 	}
+
 	updated := existing
 	updated.Title = title
 	updated.Visibility = normalizeCTFVisibility(req.Visibility, existing.Visibility)
 	updated.Status = normalizeCTFStatus(req.Status, existing.Status)
 	updated.VMConfig = vmConfig
 	updated.UpdatedAt = now
+
 	if err := validateCTFSchedule(updated); err != nil {
-		return storage.CTF{}, err
+		return domain.CTF{}, err
 	}
 
-	existingChallenges := make(map[string]storage.Challenge, len(existing.Challenges))
+	existingChallenges := make(map[string]domain.Challenge, len(existing.Challenges))
+
 	for _, challenge := range existing.Challenges {
 		if challenge.ID != "" {
 			existingChallenges[challenge.ID] = challenge
 		}
 	}
 
-	updated.Challenges = make([]storage.Challenge, 0, len(req.Challenges))
+	updated.Challenges = make([]domain.Challenge, 0, len(req.Challenges))
 	seen := make(map[string]bool, len(req.Challenges))
+
 	for i := range req.Challenges {
 		if strings.TrimSpace(req.Challenges[i].Title) == "" {
-			return storage.CTF{}, fmt.Errorf("each question requires a name")
+			return domain.CTF{}, fmt.Errorf("each question requires a name")
 		}
 		input := req.Challenges[i]
 		input.ID = strings.TrimSpace(input.ID)
@@ -797,12 +889,12 @@ func normalizeCTFUpdate(existing storage.CTF, req storage.CTF) (storage.CTF, err
 		if _, exists := existingChallenges[input.ID]; !exists {
 			input.ID = ""
 		}
-		challenge, err := storage.NormalizeChallengeForMaker(input, vmConfig)
+		challenge, err := domain.NormalizeChallengeForMaker(input, vmConfig)
 		if err != nil {
-			return storage.CTF{}, err
+			return domain.CTF{}, err
 		}
 		if seen[challenge.ID] {
-			return storage.CTF{}, fmt.Errorf("question id appears more than once")
+			return domain.CTF{}, fmt.Errorf("question id appears more than once")
 		}
 		seen[challenge.ID] = true
 		challenge.CTFID = existing.ID
@@ -814,37 +906,43 @@ func normalizeCTFUpdate(existing storage.CTF, req storage.CTF) (storage.CTF, err
 		}
 		updated.Challenges = append(updated.Challenges, challenge)
 	}
+
 	return updated, nil
 }
 
 func normalizeCTFVisibility(value, fallback string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
+
 	switch value {
-	case storage.CTFVisibilityPublic, storage.CTFVisibilityPrivate:
+	case domain.CTFVisibilityPublic, domain.CTFVisibilityPrivate:
 		return value
 	case "":
 		if fallback != "" {
 			return fallback
 		}
 	}
-	return storage.CTFVisibilityPrivate
+
+	return domain.CTFVisibilityPrivate
 }
 
 func normalizeCTFStatus(value, fallback string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
+
 	switch value {
-	case storage.CTFStatusDraft, storage.CTFStatusPublished, storage.CTFStatusDisabled:
+	case domain.CTFStatusDraft, domain.CTFStatusPublished, domain.CTFStatusDisabled:
 		return value
 	case "":
 		if fallback != "" {
 			return fallback
 		}
 	}
-	return storage.CTFStatusDraft
+
+	return domain.CTFStatusDraft
 }
 
 func normalizeRole(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
+
 	switch value {
 	case "admin", "user":
 		return value
@@ -861,28 +959,33 @@ func isAdmin(user *storage.User) bool {
 	return user != nil && normalizeRole(user.Role) == "admin"
 }
 
-func canEditCTFUser(user *storage.User, ctf storage.CTF) bool {
+func canEditCTFUser(user *storage.User, ctf domain.CTF) bool {
 	if user == nil {
 		return false
 	}
+
 	creator := strings.TrimSpace(ctf.Maker)
+
 	if creator == "" {
 		creator = strings.TrimSpace(ctf.OwnerID)
 	}
+
 	if creator == "" || creator == "unknown" || creator == "system" {
 		return isAdmin(user)
 	}
+
 	return user.Username != "" && user.Username == creator
 }
 
-func canViewCTF(user *storage.User, ctf storage.CTF) bool {
+func canViewCTF(user *storage.User, ctf domain.CTF) bool {
 	return service.CanAccessCTF(user, ctf, time.Now())
 }
 
-func validateCTFSchedule(ctf storage.CTF) error {
+func validateCTFSchedule(ctf domain.CTF) error {
 	if ctf.StartTime != nil && ctf.EndTime != nil && !ctf.EndTime.After(*ctf.StartTime) {
 		return fmt.Errorf("CTF end time must be after its start time")
 	}
+
 	return nil
 }
 
@@ -890,40 +993,46 @@ func writeCTFAccessError(w http.ResponseWriter, err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, service.ErrCTFUnavailable) {
+
+	if errors.Is(err, engine.ErrCTFUnavailable) {
 		http.Error(w, err.Error(), http.StatusForbidden)
 	} else {
 		log.Printf("CTF access check failed: %v", err)
 		http.Error(w, "Unable to check CTF availability; please try again.", http.StatusServiceUnavailable)
 	}
+
 	return true
 }
 
-func filterCTFsForUser(ctfs []storage.CTF, user *storage.User) []storage.CTF {
+func filterCTFsForUser(ctfs []domain.CTF, user *storage.User) []domain.CTF {
 	if user == nil {
-		return []storage.CTF{}
+		return []domain.CTF{}
 	}
-	filtered := make([]storage.CTF, 0, len(ctfs))
+
+	filtered := make([]domain.CTF, 0, len(ctfs))
+
 	for _, ctf := range ctfs {
 		if canViewCTF(user, ctf) {
 			filtered = append(filtered, ctfForUser(ctf, user))
 		}
 	}
+
 	sort.SliceStable(filtered, func(i, j int) bool { return filtered[i].CreatedAt.After(filtered[j].CreatedAt) })
 	return filtered
 }
 
 func writeResourceLimitError(w http.ResponseWriter, err error) bool {
 	switch {
-	case errors.Is(err, service.ErrUserSessionLimit):
+	case errors.Is(err, engine.ErrUserSessionLimit):
 		http.Error(w, "Your VM session limit has been reached. Stop an existing session before starting another.", http.StatusConflict)
-	case errors.Is(err, service.ErrCapacityUnavailable):
+	case errors.Is(err, engine.ErrCapacityUnavailable):
 		w.Header().Set("Retry-After", "30")
 		http.Error(w, "VM capacity is currently full. Please try again shortly.", http.StatusServiceUnavailable)
-	case errors.Is(err, service.ErrVMResourceLimit):
+	case errors.Is(err, engine.ErrVMResourceLimit):
 		http.Error(w, "This VM exceeds the server's resource limits. Contact the builder.", http.StatusBadRequest)
 	default:
 		return false
 	}
+
 	return true
 }

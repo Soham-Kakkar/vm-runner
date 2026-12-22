@@ -54,12 +54,14 @@ func NewRequestLimiter() *RequestLimiter {
 
 func newRequestLimiter(api, auth, sessions requestLimit, proxies string) *RequestLimiter {
 	l := &RequestLimiter{clients: make(map[netip.Addr]*clientLimits), api: api, auth: auth, sessions: sessions, idleTTL: 10 * time.Minute, now: time.Now}
+
 	for _, p := range []requestLimit{api, auth, sessions} {
 		refill := time.Duration(math.Ceil(float64(p.burst)*60/float64(p.rpm))) * time.Second
 		if refill > l.idleTTL {
 			l.idleTTL = refill
 		}
 	}
+
 	for _, raw := range strings.Split(proxies, ",") {
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
@@ -72,19 +74,24 @@ func newRequestLimiter(api, auth, sessions requestLimit, proxies string) *Reques
 		}
 		l.trustedProxies = append(l.trustedProxies, prefix)
 	}
+
 	return l
 }
 
 func limitEnv(name string, fallback int) int {
 	raw := strings.TrimSpace(os.Getenv(name))
+
 	if raw == "" {
 		return fallback
 	}
+
 	value, err := strconv.Atoi(raw)
+
 	if err != nil || value < 1 || value > 1000000 {
 		log.Printf("%s must be an integer between 1 and 1000000; using %d", name, fallback)
 		return fallback
 	}
+
 	return value
 }
 
@@ -94,19 +101,24 @@ func (l *RequestLimiter) trusted(ip netip.Addr) bool {
 			return true
 		}
 	}
+
 	return false
 }
 
 func (l *RequestLimiter) clientIP(r *http.Request) netip.Addr {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
+
 	if err != nil {
 		host = r.RemoteAddr
 	}
+
 	ip, err := netip.ParseAddr(host)
+
 	if err != nil {
 		// Invalid peers share a bucket; headers cannot choose it.
 		return netip.Addr{}
 	}
+
 	ip = ip.Unmap().WithZone("")
 	// Walk from the closest proxy toward the client, stopping at the first
 	// untrusted hop. Untrusted peers cannot rotate X-Forwarded-For to evade limits.
@@ -120,6 +132,7 @@ func (l *RequestLimiter) clientIP(r *http.Request) netip.Addr {
 			ip = forwarded.Unmap().WithZone("")
 		}
 	}
+
 	return ip
 }
 
@@ -127,6 +140,7 @@ func (l *RequestLimiter) allow(ip netip.Addr, path, method string) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
+
 	if !now.Before(l.nextSweep) {
 		for ip, client := range l.clients {
 			if now.Sub(client.lastSeen) >= l.idleTTL {
@@ -135,7 +149,9 @@ func (l *RequestLimiter) allow(ip netip.Addr, path, method string) int {
 		}
 		l.nextSweep = now.Add(time.Minute)
 	}
+
 	client := l.clients[ip]
+
 	if client == nil {
 		if len(l.clients) >= maxRateLimitClients {
 			return 60
@@ -143,8 +159,10 @@ func (l *RequestLimiter) allow(ip netip.Addr, path, method string) int {
 		client = &clientLimits{api: l.api.bucket(), auth: l.auth.bucket(), sessions: l.sessions.bucket()}
 		l.clients[ip] = client
 	}
+
 	client.lastSeen = now
 	buckets := []*rate.Limiter{client.api}
+
 	if method == http.MethodPost {
 		switch path {
 		case "/api/auth/login", "/api/auth/register":
@@ -153,7 +171,9 @@ func (l *RequestLimiter) allow(ip netip.Addr, path, method string) int {
 			buckets = append(buckets, client.sessions)
 		}
 	}
+
 	retry := 0
+
 	for _, bucket := range buckets {
 		if tokens := bucket.TokensAt(now); tokens < 1 {
 			seconds := int(math.Ceil((1 - tokens) / float64(bucket.Limit())))
@@ -162,12 +182,15 @@ func (l *RequestLimiter) allow(ip netip.Addr, path, method string) int {
 			}
 		}
 	}
+
 	if retry > 0 {
 		return retry
 	}
+
 	for _, bucket := range buckets {
 		bucket.AllowN(now, 1)
 	}
+
 	return 0
 }
 

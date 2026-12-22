@@ -14,29 +14,38 @@ import (
 	"syscall"
 	"time"
 
-	handler "vm-runner/internal/handlers"
-	"vm-runner/internal/service"
-	"vm-runner/internal/storage"
+	"github.com/Soham-Kakkar/vm-runner/engine"
+	handler "github.com/Soham-Kakkar/vm-runner/internal/handlers"
+	"github.com/Soham-Kakkar/vm-runner/internal/service"
+	"github.com/Soham-Kakkar/vm-runner/storage"
 )
 
 func main() {
 	loadDotEnv(".env")
 
 	dataDir := os.Getenv("VMRUNNER_DATA_DIR")
+
 	if dataDir == "" {
 		dataDir = "./data"
 	}
-	_ = os.MkdirAll(filepath.Join(dataDir, "runtime"), 0o755)
-	challengeStore := storage.NewFileStore(dataDir)
 
-	flagFoundChan := make(chan service.FlagFoundEvent, 10)
-	sessionManager := service.NewSessionManager(challengeStore, flagFoundChan)
-	auth := handler.NewAuth(challengeStore)
-	httpHandler := handler.NewHTTPHandler(challengeStore, sessionManager, auth)
+	_ = os.MkdirAll(filepath.Join(dataDir, "runtime"), 0o755)
+	store := storage.NewFileStore(dataDir)
+
+	solveEvents := make(chan engine.FlagFoundEvent, 10)
+	sessionManager, err := service.NewSessionManager(store, solveEvents)
+
+	if err != nil {
+		log.Printf("unable to initialize session manager: %v", err)
+		return
+	}
+
+	auth := handler.NewAuth(store)
+	httpHandler := handler.NewHTTPHandler(store, sessionManager, auth)
 	wsHandler := handler.NewWebSocketHandler(sessionManager, auth)
 
 	go func() {
-		for event := range flagFoundChan {
+		for event := range solveEvents {
 			log.Printf("submission event received: session=%s challenge=%s", event.SessionID, event.QuestionID)
 		}
 	}()
@@ -65,22 +74,27 @@ func main() {
 		close(shutdownDone)
 	}()
 	log.Println("Starting server on :8080")
+
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Printf("HTTP server stopped: %v", err)
 		sessionManager.Close()
 		return
 	}
+
 	<-shutdownDone
 }
 
 func loadDotEnv(path string) {
 	file, err := os.Open(path)
+
 	if err != nil {
 		return
 	}
+
 	defer file.Close()
 
 	scanner := bufio.NewScanner(file)
+
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -107,6 +121,7 @@ func loadDotEnv(path string) {
 			_ = os.Setenv(key, value)
 		}
 	}
+
 	if err := scanner.Err(); err != nil {
 		fmt.Printf("warning: failed to read %s: %v\n", path, err)
 	}

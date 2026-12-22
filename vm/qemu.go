@@ -14,14 +14,13 @@ import (
 	"sync"
 	"time"
 
+	domain "github.com/Soham-Kakkar/vm-runner/ctf"
 	"github.com/creack/pty"
-
-	"vm-runner/internal/storage"
 )
 
-// QEMUManager is responsible for managing a single QEMU VM instance.
+// QEMUManager manages one QEMU process and its console.
 type QEMUManager struct {
-	Config      storage.VMConfig
+	Config      domain.VMConfig
 	RuntimeDir  string
 	overlayPath string
 	Cmd         *exec.Cmd
@@ -37,8 +36,7 @@ type QEMUManager struct {
 	logFile     *os.File
 }
 
-// NewQEMUManager creates a new manager for a QEMU VM.
-func NewQEMUManager(config storage.VMConfig, runtimeDir string) *QEMUManager {
+func NewQEMUManager(config domain.VMConfig, runtimeDir string) *QEMUManager {
 	return &QEMUManager{
 		Config:     config,
 		RuntimeDir: runtimeDir,
@@ -49,13 +47,15 @@ func NewQEMUManager(config storage.VMConfig, runtimeDir string) *QEMUManager {
 	}
 }
 
-// Start launches the QEMU VM.
 func (qm *QEMUManager) Start() error {
 	commonArgs := []string{"-m", fmt.Sprintf("%d", qm.Config.MemoryMB)}
+
 	if qm.Config.CPUs > 0 {
 		commonArgs = append(commonArgs, "-smp", fmt.Sprintf("%d", qm.Config.CPUs))
 	}
+
 	commonArgs = append(commonArgs, "-cpu", "host")
+
 	if _, err := exec.LookPath("qemu-system-x86_64"); err == nil {
 		commonArgs = append(commonArgs, "-enable-kvm")
 	}
@@ -73,7 +73,7 @@ func (qm *QEMUManager) Start() error {
 			"-vga", "std",
 			"-serial", "mon:stdio",
 			"-usb",
-			"-device", "usb-tablet", // Absolute pointer for perfect mouse sync
+			"-device", "usb-tablet", // Absolute pointer for VNC mouse positioning
 			"-device", "virtio-serial-pci",
 			"-device", "virtserialport,chardev=ch0,name=com.redhat.spice.0",
 			"-chardev", "qemu-vdagent,id=ch0,name=vdagent,clipboard=on",
@@ -84,6 +84,7 @@ func (qm *QEMUManager) Start() error {
 
 	args := append([]string{}, commonArgs...)
 	args = append(args, "-net", "none")
+
 	if qm.Config.ImagePath != "" {
 		imageArg := qm.Config.ImagePath
 		if qm.Config.ImageFormat == "qcow2" || qm.Config.ImageFormat == "raw" {
@@ -100,35 +101,36 @@ func (qm *QEMUManager) Start() error {
 			args = append(args, "-hda", imageArg)
 		}
 	}
-	// If a runtime directory is provided, expose it to the guest via 9p/virtfs
-	// so the guest can read the session seed (mounted by the guest at boot).
+	// The guest boot service reads the session seed from this 9p share.
 	if qm.RuntimeDir != "" {
 		args = append(args, "-virtfs", fmt.Sprintf("local,path=%s,mount_tag=vmrunner,security_model=none,id=vmrun0", qm.RuntimeDir))
 	}
+
 	qm.Cmd = exec.Command("qemu-system-x86_64", args...)
 	log.Println("starting qemu with args:", qm.Cmd.Args)
 	// Create a pty for the QEMU process so the guest sees a real tty.
-	ptmx, err := pty.Start(qm.Cmd)
+	ptyFile, err := pty.Start(qm.Cmd)
+
 	if err != nil {
 		log.Printf("failed to start qemu with pty: %v", err)
 		return fmt.Errorf("failed to start qemu with pty: %w", err)
 	}
-	qm.PTY = ptmx
 
-	// Open a log file in the runtime dir to persist VM output (helps debug
-	// immediate exits). streamOutput will append to this file.
+	qm.PTY = ptyFile
+
+	// Keep the VM log available for diagnosing early boot failures.
 	if qm.RuntimeDir != "" {
 		_ = os.MkdirAll(qm.RuntimeDir, 0o755)
-		lf, err := os.OpenFile(filepath.Join(qm.RuntimeDir, "qemu.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		logFile, err := os.OpenFile(filepath.Join(qm.RuntimeDir, "qemu.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 		if err == nil {
-			qm.logFile = lf
+			qm.logFile = logFile
 		} else {
 			log.Printf("warning: failed to open qemu log file: %v", err)
 		}
 	}
 
 	if qm.Config.DisplayType == "vnc" {
-		// Give QEMU a moment to initialize the VNC/WebSocket server
+		// Allow the VNC listener to initialize before checking startup.
 		time.Sleep(500 * time.Millisecond)
 	}
 
@@ -157,6 +159,7 @@ func (qm *QEMUManager) Start() error {
 		}
 		close(qm.ErrorChan)
 	}()
+
 	select {
 	case <-qm.done:
 		if qm.exitErr != nil {
@@ -170,18 +173,21 @@ func (qm *QEMUManager) Start() error {
 	return nil
 }
 
-// Stop terminates the QEMU VM.
 func (qm *QEMUManager) Stop() error {
 	qm.stopOnce.Do(func() { close(qm.stopChan) })
+
 	if qm.PTY != nil {
 		_ = qm.PTY.Close()
 	}
+
 	if qm.Cmd == nil || qm.Cmd.Process == nil {
 		return nil
 	}
+
 	if err := qm.Cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
 		return err
 	}
+
 	select {
 	case <-qm.done:
 		return nil
@@ -195,34 +201,36 @@ func (qm *QEMUManager) Output() <-chan []byte { return qm.OutputChan }
 func (qm *QEMUManager) Errors() <-chan error  { return qm.ErrorChan }
 func (qm *QEMUManager) GetVNCPort() int       { return qm.VNCPort }
 
-// SendInput sends a string to the VM's standard input.
 func (qm *QEMUManager) SendInput(input string) (int, error) {
 	if qm.PTY == nil {
 		return 0, fmt.Errorf("pty not initialized")
 	}
 	// Map DEL (0x7f) to BS (0x08) which many guest ttys expect for backspace.
 	b := []byte(input)
+
 	for i := range b {
 		if b[i] == 0x7f {
 			b[i] = 0x08
 		}
 	}
+
 	return qm.PTY.Write(b)
 }
 
-// streamOutput reads from a reader and sends lines to the output channel.
 func (qm *QEMUManager) streamOutput(reader io.Reader) {
 	defer qm.wg.Done()
 	buf := make([]byte, 4096)
+
 	for {
 		select {
 		case <-qm.stopChan:
 			return
 		default:
 		}
+
 		n, err := reader.Read(buf)
 		if n > 0 {
-			// copy bytes because buf is reused
+			// The reader reuses buf, so each queued chunk needs its own copy.
 			out := make([]byte, n)
 			copy(out, buf[:n])
 			select {
@@ -232,7 +240,6 @@ func (qm *QEMUManager) streamOutput(reader io.Reader) {
 			case <-qm.done:
 				return
 			}
-			// Also write a copy to the persistent qemu log file when available.
 			if qm.logFile != nil {
 				_, _ = qm.logFile.Write(out)
 			}
@@ -254,19 +261,24 @@ func (qm *QEMUManager) createOverlay() error {
 	if qm.Config.ImagePath == "" || qm.overlayPath == "" {
 		return nil
 	}
+
 	_ = os.MkdirAll(qm.RuntimeDir, 0o755)
 	// -F specifies the backing format. Never fall back to opening the base writable.
 	// Backing paths are resolved relative to the overlay, not the server cwd.
 	backingPath, err := filepath.Abs(qm.Config.ImagePath)
+
 	if err != nil {
 		return fmt.Errorf("resolve backing image: %w", err)
 	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "qemu-img", "create", "-f", "qcow2", "-b", backingPath, "-F", qm.driveFormat(), qm.overlayPath)
+
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("qemu-img: %w: %s", err, strings.TrimSpace(string(output)))
 	}
+
 	return nil
 }
 
@@ -274,34 +286,40 @@ func (qm *QEMUManager) driveFormat() string {
 	if qm.Config.ImageFormat == "raw" {
 		return "raw"
 	}
+
 	return "qcow2"
 }
 
 func (qm *QEMUManager) findFreePorts() (vncPort, wsPort int, err error) {
-	// 5900 is base for VNC display :0
+	// QEMU VNC display numbers are relative to port 5900.
 	for p := 5902; p < 6000; p++ {
 		if qm.isPortAvailable(p) {
 			vncPort = p
 			break
 		}
 	}
+
 	for p := 5702; p < 5800; p++ {
 		if qm.isPortAvailable(p) {
 			wsPort = p
 			break
 		}
 	}
+
 	if vncPort == 0 || wsPort == 0 {
 		return 0, 0, fmt.Errorf("no free ports available")
 	}
+
 	return vncPort, wsPort, nil
 }
 
 func (qm *QEMUManager) isPortAvailable(port int) bool {
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+
 	if err != nil {
 		return false
 	}
+
 	_ = ln.Close()
 	return true
 }

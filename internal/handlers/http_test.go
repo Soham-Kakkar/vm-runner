@@ -10,35 +10,36 @@ import (
 	"testing"
 	"time"
 
-	"vm-runner/internal/storage"
+	domain "github.com/Soham-Kakkar/vm-runner/ctf"
+	"github.com/Soham-Kakkar/vm-runner/storage"
 )
 
 func TestUpdateCTFAllowsCreatorToEditChallenges(t *testing.T) {
 	baseDir := t.TempDir()
 	store := storage.NewFileStore(baseDir)
 	createdAt := time.Date(2026, 4, 30, 1, 2, 3, 0, time.UTC)
-	existing := storage.CTF{
+	existing := domain.CTF{
 		ID:         "edit-me",
 		Title:      "Original",
 		Maker:      "alice",
-		Visibility: storage.CTFVisibilityPrivate,
-		Status:     storage.CTFStatusDraft,
-		VMConfig: storage.VMConfig{
+		Visibility: domain.CTFVisibilityPrivate,
+		Status:     domain.CTFStatusDraft,
+		VMConfig: domain.VMConfig{
 			ImagePath:      "data/uploads/qcow2/base.qcow2",
-			ImageFormat:    storage.DefaultMakerImageFormat,
-			MemoryMB:       storage.DefaultMakerMemoryMB,
-			CPUs:           storage.DefaultMakerCPUs,
-			Architecture:   storage.DefaultMakerArchitecture,
-			TimeoutSeconds: storage.DefaultMakerTimeoutSeconds,
+			ImageFormat:    domain.DefaultMakerImageFormat,
+			MemoryMB:       domain.DefaultMakerMemoryMB,
+			CPUs:           domain.DefaultMakerCPUs,
+			Architecture:   domain.DefaultMakerArchitecture,
+			TimeoutSeconds: domain.DefaultMakerTimeoutSeconds,
 			DisplayType:    "terminal",
 		},
-		Challenges: []storage.Challenge{
+		Challenges: []domain.Challenge{
 			{
 				ID:          "q1-original",
 				CTFID:       "edit-me",
 				Title:       "Original Question",
 				Description: "before",
-				Validator:   storage.ChallengeValidatorHMAC,
+				Validator:   domain.ChallengeValidatorHMAC,
 				Template:    "flag{old+<hmac>}",
 				QuestionNo:  1,
 				CreatedAt:   createdAt,
@@ -52,27 +53,27 @@ func TestUpdateCTFAllowsCreatorToEditChallenges(t *testing.T) {
 		t.Fatalf("CreateCTF() error = %v", err)
 	}
 
-	payload := storage.CTF{
+	payload := domain.CTF{
 		Title:      "Edited",
-		Visibility: storage.CTFVisibilityPublic,
-		Status:     storage.CTFStatusPublished,
-		VMConfig: storage.VMConfig{
+		Visibility: domain.CTFVisibilityPublic,
+		Status:     domain.CTFStatusPublished,
+		VMConfig: domain.VMConfig{
 			DisplayType: "vnc",
 			MemoryMB:    32768,
 			CPUs:        99,
 		},
-		Challenges: []storage.Challenge{
+		Challenges: []domain.Challenge{
 			{
 				ID:          "q1-original",
 				Title:       "Edited Question",
 				Description: "after",
-				Validator:   storage.ChallengeValidatorHMAC,
+				Validator:   domain.ChallengeValidatorHMAC,
 				Template:    "flag{new+<hmac>}",
 				QuestionNo:  1,
 			},
 			{
 				Title:      "Second",
-				Validator:  storage.ChallengeValidatorStatic,
+				Validator:  domain.ChallengeValidatorStatic,
 				Flag:       "flag{static}",
 				QuestionNo: 2,
 			},
@@ -92,7 +93,7 @@ func TestUpdateCTFAllowsCreatorToEditChallenges(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("update status = %d, body = %s", rr.Code, rr.Body.String())
 	}
-	var got storage.CTF
+	var got domain.CTF
 	if err := json.NewDecoder(rr.Body).Decode(&got); err != nil {
 		t.Fatalf("failed to decode response: %v", err)
 	}
@@ -102,7 +103,7 @@ func TestUpdateCTFAllowsCreatorToEditChallenges(t *testing.T) {
 	if got.VMConfig.ImagePath != existing.VMConfig.ImagePath {
 		t.Fatalf("image path = %q, want existing %q", got.VMConfig.ImagePath, existing.VMConfig.ImagePath)
 	}
-	if got.VMConfig.MemoryMB != storage.DefaultMakerMemoryMB || got.VMConfig.CPUs != storage.DefaultMakerCPUs {
+	if got.VMConfig.MemoryMB != domain.DefaultMakerMemoryMB || got.VMConfig.CPUs != domain.DefaultMakerCPUs {
 		t.Fatalf("sensitive vm resources were not normalized: memory=%d cpus=%d", got.VMConfig.MemoryMB, got.VMConfig.CPUs)
 	}
 	if got.VMConfig.DisplayType != "vnc" {
@@ -130,12 +131,12 @@ func TestUpdateCTFAllowsCreatorToEditChallenges(t *testing.T) {
 
 func TestUpdateCTFRejectsNonCreator(t *testing.T) {
 	store := storage.NewFileStore(t.TempDir())
-	if err := store.CreateCTF(storage.CTF{
+	if err := store.CreateCTF(domain.CTF{
 		ID:     "creator-only",
 		Title:  "Creator Only",
 		Maker:  "alice",
-		Status: storage.CTFStatusDraft,
-		VMConfig: storage.VMConfig{
+		Status: domain.CTFStatusDraft,
+		VMConfig: domain.VMConfig{
 			ImagePath:   "data/uploads/qcow2/base.qcow2",
 			DisplayType: "terminal",
 		},

@@ -157,6 +157,13 @@ go test -race ./...
 go vet ./...
 ```
 
+## Embedding
+
+The reusable Go packages expose CTF models, dynamic flag generation, session
+management, QEMU execution and anti-cheat telemetry. Applications can supply
+their own authentication, storage and UI. See the [embedding guide](docs/EMBEDDING.md)
+and [console example](examples/embedded/main.go).
+
 ## Roadmap
 
 - [x] JWT authentication, password hashing, and ownership checks.

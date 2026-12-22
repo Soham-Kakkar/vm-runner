@@ -1,4 +1,4 @@
-package service
+package engine
 
 import (
 	"errors"
@@ -7,7 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"vm-runner/internal/storage"
+	domain "github.com/Soham-Kakkar/vm-runner/ctf"
+	"github.com/Soham-Kakkar/vm-runner/storage"
 )
 
 type quotaTestVM struct {
@@ -33,18 +34,18 @@ func (*quotaTestVM) SendInput(s string) (int, error) { return len(s), nil }
 func quotaManager(t *testing.T) *SessionManager {
 	t.Helper()
 	store := storage.NewFileStore(t.TempDir())
-	cfg := storage.VMConfig{MemoryMB: 1024, CPUs: 1, TimeoutSeconds: 1800}
-	if err := store.CreateCTF(storage.CTF{ID: "ctf", Visibility: storage.CTFVisibilityPublic, Status: storage.CTFStatusPublished, Challenges: []storage.Challenge{
+	cfg := domain.VMConfig{MemoryMB: 1024, CPUs: 1, TimeoutSeconds: 1800}
+	if err := store.CreateCTF(domain.CTF{ID: "ctf", Visibility: domain.CTFVisibilityPublic, Status: domain.CTFStatusPublished, Challenges: []domain.Challenge{
 		{ID: "q1", CTFID: "ctf", VMConfig: cfg},
 		{ID: "q2", CTFID: "ctf", VMConfig: cfg},
-		{ID: "cpu-heavy", CTFID: "ctf", VMConfig: storage.VMConfig{MemoryMB: 1024, CPUs: 3}},
+		{ID: "cpu-heavy", CTFID: "ctf", VMConfig: domain.VMConfig{MemoryMB: 1024, CPUs: 3}},
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	sm := NewSessionManager(store, nil)
+	sm := newTestManager(t, store)
 	t.Cleanup(sm.Close)
-	sm.quota = newResourceQuota(resourceLimits{perUser: 1, sessions: 4, memoryMB: 4096, cpus: 4, vmMemoryMB: 2048, vmCPUs: 2, durationSeconds: 1800})
-	sm.launchVM = func(storage.VMConfig, string) (vmRuntime, error) { return &quotaTestVM{done: make(chan struct{})}, nil }
+	sm.quota = newResourceQuota(ResourceLimits{PerUser: 1, Sessions: 4, MemoryMB: 4096, CPUs: 4, VMMemoryMB: 2048, VMCPUs: 2, DurationSeconds: 1800})
+	sm.launchVM = func(domain.VMConfig, string) (Runtime, error) { return &quotaTestVM{done: make(chan struct{})}, nil }
 	return sm
 }
 
@@ -62,7 +63,7 @@ func TestPendingLaunchReservesUserCapacity(t *testing.T) {
 	entered, gate := make(chan struct{}), make(chan struct{})
 	var release sync.Once
 	defer release.Do(func() { close(gate) })
-	sm.launchVM = func(storage.VMConfig, string) (vmRuntime, error) {
+	sm.launchVM = func(domain.VMConfig, string) (Runtime, error) {
 		close(entered)
 		<-gate
 		return &quotaTestVM{done: make(chan struct{})}, nil
@@ -99,11 +100,11 @@ func TestCapacityBudgetsAndRecovery(t *testing.T) {
 			sm := quotaManager(t)
 			switch budget {
 			case "sessions":
-				sm.quota.limits.sessions = 1
+				sm.quota.limits.Sessions = 1
 			case "memory":
-				sm.quota.limits.memoryMB = 1024
+				sm.quota.limits.MemoryMB = 1024
 			case "cpus":
-				sm.quota.limits.cpus = 1
+				sm.quota.limits.CPUs = 1
 			}
 			s, err := sm.StartSessionWithID("q1", "", "alice")
 			if err != nil {
@@ -125,7 +126,7 @@ func TestCapacityBudgetsAndRecovery(t *testing.T) {
 func TestFailedLaunchReleasesReservation(t *testing.T) {
 	sm := quotaManager(t)
 	launch := sm.launchVM
-	sm.launchVM = func(storage.VMConfig, string) (vmRuntime, error) { return nil, errors.New("launch failed") }
+	sm.launchVM = func(domain.VMConfig, string) (Runtime, error) { return nil, errors.New("launch failed") }
 	if _, err := sm.StartSessionWithID("q1", "", "alice"); err == nil {
 		t.Fatal("launch unexpectedly succeeded")
 	}
@@ -137,19 +138,19 @@ func TestFailedLaunchReleasesReservation(t *testing.T) {
 
 func TestRuntimeFailureReleasesReservation(t *testing.T) {
 	sm := quotaManager(t)
-	if err := os.RemoveAll(sm.runtimeBase); err != nil {
+	if err := os.RemoveAll(sm.runtimeDir); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(sm.runtimeBase, []byte("unavailable"), 0600); err != nil {
+	if err := os.WriteFile(sm.runtimeDir, []byte("unavailable"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := sm.StartSessionWithID("q1", "", "alice"); err == nil {
 		t.Fatal("invalid runtime root accepted")
 	}
-	if err := os.Remove(sm.runtimeBase); err != nil {
+	if err := os.Remove(sm.runtimeDir); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(sm.runtimeBase, 0700); err != nil {
+	if err := os.MkdirAll(sm.runtimeDir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := sm.StartSessionWithID("q1", "", "alice"); err != nil {
@@ -167,7 +168,7 @@ func TestShutdownStopsVMAndRejectsNewLaunches(t *testing.T) {
 	sm.Close()
 	awaitQuotaCleanup(t, record)
 	select {
-	case <-record.vmManager.Done():
+	case <-record.runtime.Done():
 	default:
 		t.Fatal("shutdown left VM running")
 	}
@@ -180,12 +181,12 @@ func TestExitAndExpiryReleaseCapacity(t *testing.T) {
 	for _, mode := range []string{"exit", "expiry", "failed stop"} {
 		t.Run(mode, func(t *testing.T) {
 			sm := quotaManager(t)
-			sm.quota.limits.durationSeconds = 1
+			sm.quota.limits.DurationSeconds = 1
 			v := &quotaTestVM{done: make(chan struct{})}
 			if mode == "failed stop" {
 				v.stopErr = errors.New("kill failed")
 			}
-			sm.launchVM = func(storage.VMConfig, string) (vmRuntime, error) { return v, nil }
+			sm.launchVM = func(domain.VMConfig, string) (Runtime, error) { return v, nil }
 			s, err := sm.StartSessionWithID("q1", "", "alice")
 			if err != nil {
 				t.Fatal(err)
@@ -204,7 +205,7 @@ func TestExitAndExpiryReleaseCapacity(t *testing.T) {
 			}
 			awaitQuotaCleanup(t, record)
 			got, _ := sm.GetSession(s.ID)
-			if mode == "expiry" && got.Status != storage.SessionStatusExpired {
+			if mode == "expiry" && got.Status != domain.SessionStatusExpired {
 				t.Fatalf("status = %s", got.Status)
 			}
 			sm.quota.mu.Lock()
@@ -218,15 +219,15 @@ func TestExitAndExpiryReleaseCapacity(t *testing.T) {
 
 func TestVMConfigCeilingsAndReuse(t *testing.T) {
 	sm := quotaManager(t)
-	sm.quota.limits.vmMemoryMB = 512
+	sm.quota.limits.VMMemoryMB = 512
 	if _, err := sm.StartSessionWithID("q1", "", "alice"); !errors.Is(err, ErrVMResourceLimit) {
 		t.Fatalf("oversized VM admitted: %v", err)
 	}
-	sm.quota.limits.vmMemoryMB = 2048
+	sm.quota.limits.VMMemoryMB = 2048
 	if _, err := sm.StartSessionWithID("cpu-heavy", "", "alice"); !errors.Is(err, ErrVMResourceLimit) {
 		t.Fatalf("CPU ceiling bypassed: %v", err)
 	}
-	sm.quota.limits.durationSeconds = 60
+	sm.quota.limits.DurationSeconds = 60
 	s, err := sm.StartSessionWithID("q1", "", "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -244,4 +245,22 @@ func TestVMConfigCeilingsAndReuse(t *testing.T) {
 	if len(sm.quota.reservations) != 1 {
 		t.Fatal("challenge switch reserved extra capacity")
 	}
+}
+
+func newTestManager(t *testing.T, store *storage.FileStore) *SessionManager {
+	t.Helper()
+	sm, err := New(store, Config{Secret: []byte("test-secret"), RuntimeDir: store.RuntimePath(), Authorize: func(userID string, ctf domain.CTF, now time.Time) error {
+		if domain.IsOpen(ctf, now) {
+			return nil
+		}
+		user, err := store.GetUser(userID)
+		if err != nil || !domain.CanAccess(user.Username, user.Role == "admin", ctf, now) {
+			return ErrCTFUnavailable
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sm
 }

@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	domain "github.com/Soham-Kakkar/vm-runner/ctf"
+	"github.com/Soham-Kakkar/vm-runner/engine"
+	"github.com/Soham-Kakkar/vm-runner/internal/service"
+	"github.com/Soham-Kakkar/vm-runner/storage"
 	"github.com/golang-jwt/jwt/v5"
-	"vm-runner/internal/service"
-	"vm-runner/internal/storage"
 )
 
 func testAuth(t *testing.T, store *storage.FileStore) *Auth {
@@ -195,11 +197,15 @@ func TestWebSocketAuthenticationAndOwnership(t *testing.T) {
 	if err := os.MkdirAll(path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	data, _ := json.Marshal(storage.Session{ID: "session-1", UserID: "alice", Status: storage.SessionStatusActive, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)})
+	data, _ := json.Marshal(domain.Session{ID: "session-1", UserID: "alice", Status: domain.SessionStatusActive, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)})
 	if err := os.WriteFile(filepath.Join(path, "session.json"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	sm := service.NewSessionManager(store, nil)
+	t.Setenv("VMRUNNER_SECRET", "test-secret")
+	sm, err := service.NewSessionManager(store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(sm.Close)
 	h := NewWebSocketHandler(sm, a)
 	for _, endpoint := range []struct {
@@ -248,10 +254,14 @@ func TestOverlayLaunchFailureReturns503AndServerKeepsServing(t *testing.T) {
 	}
 	t.Setenv("PATH", bin)
 	store := storage.NewFileStore(t.TempDir())
-	if err := store.CreateCTF(storage.CTF{ID: "ctf", Visibility: "public", Status: "published", Challenges: []storage.Challenge{{ID: "question", CTFID: "ctf", VMConfig: storage.VMConfig{ImagePath: "base.qcow2", ImageFormat: "qcow2", MemoryMB: 128}}}}); err != nil {
+	if err := store.CreateCTF(domain.CTF{ID: "ctf", Visibility: "public", Status: "published", Challenges: []domain.Challenge{{ID: "question", CTFID: "ctf", VMConfig: domain.VMConfig{ImagePath: "base.qcow2", ImageFormat: "qcow2", MemoryMB: 128}}}}); err != nil {
 		t.Fatal(err)
 	}
-	sm := service.NewSessionManager(store, nil)
+	t.Setenv("VMRUNNER_SECRET", "test-secret")
+	sm, err := service.NewSessionManager(store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(sm.Close)
 	sid := "d3d0d95a-437e-4890-b9d0-171617147531"
 	req := httptest.NewRequest("POST", "/api/sessions", strings.NewReader(`{"challenge_id":"question","session_id":"`+sid+`"}`))
@@ -267,7 +277,7 @@ func TestOverlayLaunchFailureReturns503AndServerKeepsServing(t *testing.T) {
 	if strings.Contains(rr.Body.String(), "disk unavailable") || strings.Contains(rr.Body.String(), "base.qcow2") {
 		t.Fatal("internal launch diagnostics exposed")
 	}
-	if _, err := sm.GetSession(sid); err != service.ErrSessionNotFound {
+	if _, err := sm.GetSession(sid); err != engine.ErrSessionNotFound {
 		t.Fatalf("failed launch registered a session: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(store.RuntimePath(), sid)); !os.IsNotExist(err) {

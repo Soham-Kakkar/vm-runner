@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	domain "github.com/Soham-Kakkar/vm-runner/ctf"
 	"github.com/google/uuid"
 )
 
@@ -79,39 +80,17 @@ func TestSaveUploadedQCOW2RejectsInvalidImage(t *testing.T) {
 	}
 }
 
-func TestNormalizeChallengeForMakerGeneratesQuestionID(t *testing.T) {
-	challenge, err := NormalizeChallengeForMaker(Challenge{
-		Title:      "Find Root Flag",
-		Validator:  ChallengeValidatorHMAC,
-		Template:   "flag{<hmac>}",
-		QuestionNo: 3,
-	}, VMConfig{ImagePath: "base.qcow2"})
-
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(challenge.ID, "q_") {
-		t.Fatalf("invalid question id: %q", challenge.ID)
-	}
-	if _, err := uuid.Parse(strings.TrimPrefix(challenge.ID, "q_")); err != nil {
-		t.Fatal(err)
-	}
-	if challenge.QuestionNo != 3 {
-		t.Fatal("ID generation changed the flag question number")
-	}
-}
-
 func TestCreateCTFPreservesFlagTemplateAngles(t *testing.T) {
 	store := NewFileStore(t.TempDir())
-	ctf := CTF{
+	ctf := domain.CTF{
 		ID:     "angle-test",
 		Title:  "Angle Test",
-		Status: CTFStatusDraft,
-		Challenges: []Challenge{
+		Status: domain.CTFStatusDraft,
+		Challenges: []domain.Challenge{
 			{
 				ID:         "q1-angle",
 				Title:      "Angle",
-				Validator:  ChallengeValidatorHMAC,
+				Validator:  domain.ChallengeValidatorHMAC,
 				Template:   "flag{<hmac>}",
 				QuestionNo: 1,
 			},
@@ -134,47 +113,9 @@ func TestCreateCTFPreservesFlagTemplateAngles(t *testing.T) {
 	}
 }
 
-func TestGeneratedQuestionIDsAreIndependentAndStable(t *testing.T) {
-	input := Challenge{Title: "Same title", QuestionNo: 1, Validator: ChallengeValidatorHMAC}
-	first, err := NormalizeChallengeForMaker(input, VMConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := NormalizeChallengeForMaker(input, VMConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first.ID == second.ID {
-		t.Fatal("identical question numbers and titles generated duplicate IDs")
-	}
-	first.Title = "Renamed"
-	first.QuestionNo = 2
-	edited, err := NormalizeChallengeForMaker(first, VMConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if edited.ID != first.ID {
-		t.Fatal("editing regenerated the question ID")
-	}
-}
-
-type failingRandomReader struct{}
-
-func (failingRandomReader) Read([]byte) (int, error) {
-	return 0, errors.New("random source unavailable")
-}
-
-func TestQuestionIDGenerationFailureReturnsError(t *testing.T) {
-	uuid.SetRand(failingRandomReader{})
-	defer uuid.SetRand(nil)
-	if _, err := NormalizeChallengeForMaker(Challenge{Title: "Test"}, VMConfig{}); !errors.Is(err, ErrChallengeIDGeneration) {
-		t.Fatalf("generation failure: %v", err)
-	}
-}
-
 func TestConcurrentPersistenceUpdates(t *testing.T) {
 	store := NewFileStore(t.TempDir())
-	if err := store.CreateCTF(CTF{ID: "lab"}); err != nil {
+	if err := store.CreateCTF(domain.CTF{ID: "lab"}); err != nil {
 		t.Fatal(err)
 	}
 	const count = 20
@@ -184,10 +125,10 @@ func TestConcurrentPersistenceUpdates(t *testing.T) {
 			if _, err := store.IncrementScore("lab", "alice"); err != nil {
 				t.Error(err)
 			}
-			if err := store.AppendTelemetry("lab", TelemetryEvent{User: "alice"}); err != nil {
+			if err := store.AppendTelemetry("lab", domain.TelemetryEvent{User: "alice"}); err != nil {
 				t.Error(err)
 			}
-			if err := store.CreateChallenge("lab", Challenge{ID: uuid.NewString()}); err != nil {
+			if err := store.CreateChallenge("lab", domain.Challenge{ID: uuid.NewString()}); err != nil {
 				t.Error(err)
 			}
 		})
@@ -209,14 +150,14 @@ func TestConcurrentPersistenceUpdates(t *testing.T) {
 
 func TestCTFUpdateRejectsStaleSnapshot(t *testing.T) {
 	store := NewFileStore(t.TempDir())
-	original := CTF{ID: "lab", Status: CTFStatusDraft}
+	original := domain.CTF{ID: "lab", Status: domain.CTFStatusDraft}
 	if err := store.CreateCTF(original); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CreateChallenge("lab", Challenge{ID: "new"}); err != nil {
+	if err := store.CreateChallenge("lab", domain.Challenge{ID: "new"}); err != nil {
 		t.Fatal(err)
 	}
-	original.Status = CTFStatusPublished
+	original.Status = domain.CTFStatusPublished
 	if err := store.UpdateCTF(original, original.UpdatedAt); !errors.Is(err, ErrCTFConflict) {
 		t.Fatalf("expected stale update conflict, got %v", err)
 	}

@@ -1,30 +1,37 @@
 package handler
 
-import "vm-runner/internal/storage"
+import (
+	domain "github.com/Soham-Kakkar/vm-runner/ctf"
+	"github.com/Soham-Kakkar/vm-runner/storage"
+)
 
 // Redact copies at the HTTP boundary; stored flags must remain available for
 // editing and server-side answer validation.
-func challengeForSolver(challenge storage.Challenge) storage.Challenge {
+func challengeForSolver(challenge domain.Challenge) domain.Challenge {
 	challenge.Flag = ""
 	return challenge
 }
 
-func ctfForUser(ctf storage.CTF, user *storage.User) storage.CTF {
+func ctfForUser(ctf domain.CTF, user *storage.User) domain.CTF {
 	if canEditCTFUser(user, ctf) {
 		return ctf
 	}
-	ctf.Challenges = append([]storage.Challenge(nil), ctf.Challenges...)
+
+	ctf.Challenges = append([]domain.Challenge(nil), ctf.Challenges...)
+
 	for i := range ctf.Challenges {
 		ctf.Challenges[i] = challengeForSolver(ctf.Challenges[i])
 	}
+
 	return ctf
 }
 
 // Session endpoints never need to expose the expected answer, even to builders.
-func sessionForClient(session *storage.Session) *storage.Session {
+func sessionForClient(session *domain.Session) *domain.Session {
 	if session == nil {
 		return nil
 	}
+
 	copy := *session
 	copy.Challenge = challengeForSolver(copy.Challenge)
 	return &copy

@@ -1,11 +1,12 @@
-package service
+package engine
 
 import (
 	"errors"
 	"testing"
 	"time"
 
-	"vm-runner/internal/storage"
+	domain "github.com/Soham-Kakkar/vm-runner/ctf"
+	"github.com/Soham-Kakkar/vm-runner/storage"
 )
 
 func TestCTFAccessPolicy(t *testing.T) {
@@ -29,16 +30,16 @@ func TestCTFAccessPolicy(t *testing.T) {
 		{"at end", "published", "public", &past, &now, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctf := storage.CTF{Maker: "builder", Status: tc.status, Visibility: tc.visibility, StartTime: tc.start, EndTime: tc.end}
-			if got := CanAccessCTF(&storage.User{Username: "solver", Role: "user"}, ctf, now); got != tc.open {
+			ctf := domain.CTF{Maker: "builder", Status: tc.status, Visibility: tc.visibility, StartTime: tc.start, EndTime: tc.end}
+			if got := domain.CanAccess("solver", false, ctf, now); got != tc.open {
 				t.Fatalf("solver access = %v, want %v", got, tc.open)
 			}
 			for _, preview := range []storage.User{{Username: "builder", Role: "user"}, {Username: "administrator", Role: "admin"}} {
-				if !CanAccessCTF(&preview, ctf, now) {
+				if !domain.CanAccess(preview.Username, preview.Role == "admin", ctf, now) {
 					t.Fatal("builder/admin preview denied")
 				}
 			}
-			if CanAccessCTF(nil, ctf, now) {
+			if domain.CanAccess("", false, ctf, now) {
 				t.Fatal("unauthenticated access allowed")
 			}
 		})
@@ -52,12 +53,12 @@ func TestClosingCTFBlocksExistingSessionsAndAutomaticSolves(t *testing.T) {
 		t.Fatal(err)
 	}
 	record, _ := sm.getRecord(s.ID)
-	ctf, err := sm.challengeStore.GetCTF("ctf")
+	ctf, err := sm.store.GetCTF("ctf")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctf.Status = storage.CTFStatusDisabled
-	if err := sm.challengeStore.CreateCTF(ctf); err != nil {
+	ctf.Status = domain.CTFStatusDisabled
+	if err := sm.store.(*storage.FileStore).CreateCTF(ctf); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := sm.StartSessionWithID("q1", "", "bob"); !errors.Is(err, ErrCTFUnavailable) {
@@ -75,13 +76,13 @@ func TestClosingCTFBlocksExistingSessionsAndAutomaticSolves(t *testing.T) {
 	if sm.onSolved(record, time.Now(), "q1") {
 		t.Fatal("automatic flag detection credited a disabled CTF")
 	}
-	board, err := sm.challengeStore.GetScores("ctf")
+	board, err := sm.store.(*storage.FileStore).GetScores("ctf")
 	if err != nil || len(board.Scores) != 0 {
 		t.Fatalf("closed CTF changed scores: %v", err)
 	}
 	awaitQuotaCleanup(t, record)
 	select {
-	case <-record.vmManager.Done():
+	case <-record.runtime.Done():
 	default:
 		t.Fatal("unavailable VM still running")
 	}
@@ -90,14 +91,14 @@ func TestClosingCTFBlocksExistingSessionsAndAutomaticSolves(t *testing.T) {
 func TestCTFClosingDuringLaunchRollsBackVMAndQuota(t *testing.T) {
 	sm := quotaManager(t)
 	v := &quotaTestVM{done: make(chan struct{})}
-	sm.launchVM = func(storage.VMConfig, string) (vmRuntime, error) {
-		ctf, err := sm.challengeStore.GetCTF("ctf")
+	sm.launchVM = func(domain.VMConfig, string) (Runtime, error) {
+		ctf, err := sm.store.GetCTF("ctf")
 		if err != nil {
 			return nil, err
 		}
 		ended := time.Now().Add(-time.Second)
 		ctf.EndTime = &ended
-		return v, sm.challengeStore.CreateCTF(ctf)
+		return v, sm.store.(*storage.FileStore).CreateCTF(ctf)
 	}
 	if _, err := sm.StartSessionWithID("q1", "", "alice"); !errors.Is(err, ErrCTFUnavailable) {
 		t.Fatalf("expired during launch: %v", err)
@@ -114,16 +115,16 @@ func TestCTFClosingDuringLaunchRollsBackVMAndQuota(t *testing.T) {
 
 func TestBuilderCanLaunchAndSolvePrivateDraftPreview(t *testing.T) {
 	sm := quotaManager(t)
-	if err := sm.challengeStore.CreateUser(storage.User{Username: "builder", Role: "admin"}, "password"); err != nil {
+	if err := sm.store.(*storage.FileStore).CreateUser(storage.User{Username: "builder", Role: "admin"}, "password"); err != nil {
 		t.Fatal(err)
 	}
-	ctf, err := sm.challengeStore.GetCTF("ctf")
+	ctf, err := sm.store.GetCTF("ctf")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctf.Maker, ctf.Status, ctf.Visibility = "builder", storage.CTFStatusDraft, storage.CTFVisibilityPrivate
+	ctf.Maker, ctf.Status, ctf.Visibility = "builder", domain.CTFStatusDraft, domain.CTFVisibilityPrivate
 	ctf.Challenges[0].Flag = "flag{preview}"
-	if err := sm.challengeStore.CreateCTF(ctf); err != nil {
+	if err := sm.store.(*storage.FileStore).CreateCTF(ctf); err != nil {
 		t.Fatal(err)
 	}
 	s, err := sm.StartSessionWithID("q1", "", "builder")

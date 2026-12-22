@@ -2,13 +2,12 @@ package vm
 
 import (
 	"encoding/json"
+	domain "github.com/Soham-Kakkar/vm-runner/ctf"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"vm-runner/internal/storage"
 )
 
 func TestOverlayFailureNeverLaunchesQEMUOrWritesBase(t *testing.T) {
@@ -29,7 +28,7 @@ func TestOverlayFailureNeverLaunchesQEMUOrWritesBase(t *testing.T) {
 	if err := os.Mkdir(runtime, 0700); err != nil {
 		t.Fatal(err)
 	}
-	manager := NewQEMUManager(storage.VMConfig{ImagePath: base, ImageFormat: "qcow2", MemoryMB: 128}, runtime)
+	manager := NewQEMUManager(domain.VMConfig{ImagePath: base, ImageFormat: "qcow2", MemoryMB: 128}, runtime)
 	err := manager.Start()
 	if err == nil || !strings.Contains(err.Error(), "overlay storage unavailable") {
 		t.Fatalf("missing useful overlay error: %v", err)
@@ -61,7 +60,7 @@ func TestOverlayUsesAbsoluteBackingPath(t *testing.T) {
 	if output, err := exec.Command(qemuImg, "create", "-f", "qcow2", "images/base.qcow2", "1M").CombinedOutput(); err != nil {
 		t.Fatalf("create fixture: %v: %s", err, output)
 	}
-	manager := NewQEMUManager(storage.VMConfig{ImagePath: "images/base.qcow2", ImageFormat: "qcow2"}, "runtime/session")
+	manager := NewQEMUManager(domain.VMConfig{ImagePath: "images/base.qcow2", ImageFormat: "qcow2"}, "runtime/session")
 	manager.overlayPath = "runtime/session/overlay.qcow2"
 	if err := manager.createOverlay(); err != nil {
 		t.Fatal(err)

@@ -9,8 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"vm-runner/internal/service"
-	"vm-runner/internal/storage"
+	domain "github.com/Soham-Kakkar/vm-runner/ctf"
+	"github.com/Soham-Kakkar/vm-runner/internal/service"
+	"github.com/Soham-Kakkar/vm-runner/storage"
 )
 
 func assertNoFlagField(t *testing.T, body []byte) {
@@ -40,10 +41,10 @@ func assertNoFlagField(t *testing.T, body []byte) {
 
 func TestCTFResponsesHideFlagsExceptForCreator(t *testing.T) {
 	store := storage.NewFileStore(t.TempDir())
-	for _, visibility := range []string{storage.CTFVisibilityPublic, storage.CTFVisibilityPrivate} {
-		if err := store.CreateCTF(storage.CTF{
-			ID: visibility, Maker: "builder", Visibility: visibility, Status: storage.CTFStatusPublished,
-			Challenges: []storage.Challenge{{ID: visibility + "-question", Validator: storage.ChallengeValidatorStatic, Flag: "flag{" + visibility + "-secret}"}},
+	for _, visibility := range []string{domain.CTFVisibilityPublic, domain.CTFVisibilityPrivate} {
+		if err := store.CreateCTF(domain.CTF{
+			ID: visibility, Maker: "builder", Visibility: visibility, Status: domain.CTFStatusPublished,
+			Challenges: []domain.Challenge{{ID: visibility + "-question", Validator: domain.ChallengeValidatorStatic, Flag: "flag{" + visibility + "-secret}"}},
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -99,11 +100,11 @@ func TestSessionResponsesHideFlagsWithoutBreakingValidation(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	store := storage.NewFileStore(t.TempDir())
-	if err := store.CreateCTF(storage.CTF{
-		ID: "public", Maker: "builder", Visibility: storage.CTFVisibilityPublic, Status: storage.CTFStatusPublished,
-		Challenges: []storage.Challenge{
-			{ID: "q1", Validator: storage.ChallengeValidatorStatic, Flag: "flag{first-secret}"},
-			{ID: "q2", Validator: storage.ChallengeValidatorStatic, Flag: "flag{second-secret}"},
+	if err := store.CreateCTF(domain.CTF{
+		ID: "public", Maker: "builder", Visibility: domain.CTFVisibilityPublic, Status: domain.CTFStatusPublished,
+		Challenges: []domain.Challenge{
+			{ID: "q1", Validator: domain.ChallengeValidatorStatic, Flag: "flag{first-secret}"},
+			{ID: "q2", Validator: domain.ChallengeValidatorStatic, Flag: "flag{second-secret}"},
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -116,7 +117,11 @@ func TestSessionResponsesHideFlagsWithoutBreakingValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sm := service.NewSessionManager(store, nil)
+	t.Setenv("VMRUNNER_SECRET", "test-secret")
+	sm, err := service.NewSessionManager(store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(sm.Close)
 	mux := http.NewServeMux()
 	NewHTTPHandler(store, sm, a).RegisterRoutes(mux)
@@ -171,7 +176,7 @@ func TestSessionResponsesHideFlagsWithoutBreakingValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctf.Status = storage.CTFStatusDisabled
+	ctf.Status = domain.CTFStatusDisabled
 	if err := store.CreateCTF(ctf); err != nil {
 		t.Fatal(err)
 	}
