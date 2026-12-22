@@ -270,8 +270,13 @@ func (sm *SessionManager) StartSessionWithID(challengeID, sessionID, userID stri
 	dirCreated = true
 
 	seed := anticheat.DeriveSeed(sm.secret, sessionID)
+	seedDir := filepath.Join(sessionDir, vm.SeedShareName)
 
-	if err := os.WriteFile(filepath.Join(sessionDir, "seed"), []byte(seed), 0o400); err != nil {
+	if err := os.Mkdir(seedDir, 0700); err != nil {
+		return nil, fmt.Errorf("create seed share: %w", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(seedDir, "seed"), []byte(seed), 0o400); err != nil {
 		return nil, fmt.Errorf("write session seed: %w", err)
 	}
 

@@ -13,6 +13,7 @@ import (
 	domain "github.com/Soham-Kakkar/vm-runner/ctf"
 	"github.com/Soham-Kakkar/vm-runner/engine"
 	"github.com/Soham-Kakkar/vm-runner/internal/service"
+	"github.com/Soham-Kakkar/vm-runner/internal/testutil"
 	"github.com/Soham-Kakkar/vm-runner/storage"
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -248,6 +249,9 @@ func TestWebSocketAuthenticationAndOwnership(t *testing.T) {
 
 func TestOverlayLaunchFailureReturns503AndServerKeepsServing(t *testing.T) {
 	t.Chdir(t.TempDir())
+	if err := os.WriteFile("base.qcow2", testutil.QCOW2(), 0600); err != nil {
+		t.Fatal(err)
+	}
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "qemu-img"), []byte("#!/bin/sh\necho 'disk unavailable' >&2\nexit 1\n"), 0700); err != nil {
 		t.Fatal(err)

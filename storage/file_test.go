@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	domain "github.com/Soham-Kakkar/vm-runner/ctf"
+	"github.com/Soham-Kakkar/vm-runner/internal/testutil"
 	"github.com/google/uuid"
 )
 
@@ -28,7 +29,7 @@ func TestGenerateUniqueCTFID(t *testing.T) {
 
 func TestSaveUploadedQCOW2(t *testing.T) {
 	store := NewFileStore(t.TempDir())
-	content := append([]byte{'Q', 'F', 'I', 0xfb}, []byte("qcow2 payload")...)
+	content := testutil.QCOW2()
 
 	path, err := store.SaveUploadedQCOW2(bytes.NewReader(content), "Base Image.qcow2", "alice")
 	if err != nil {
@@ -52,7 +53,7 @@ func TestSaveUploadedQCOW2(t *testing.T) {
 
 func TestUploadedImageOwnershipRejectsSymlinkEscape(t *testing.T) {
 	store := NewFileStore(t.TempDir())
-	image, err := store.SaveUploadedQCOW2(bytes.NewReader([]byte{'Q', 'F', 'I', 0xfb}), "image.qcow2", "bob")
+	image, err := store.SaveUploadedQCOW2(bytes.NewReader(testutil.QCOW2()), "image.qcow2", "bob")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,5 +161,18 @@ func TestCTFUpdateRejectsStaleSnapshot(t *testing.T) {
 	original.Status = domain.CTFStatusPublished
 	if err := store.UpdateCTF(original, original.UpdatedAt); !errors.Is(err, ErrCTFConflict) {
 		t.Fatalf("expected stale update conflict, got %v", err)
+	}
+}
+
+func TestUnsafeUploadRemoved(t *testing.T) {
+	store := NewFileStore(t.TempDir())
+	image := testutil.QCOW2()
+	image[15] = 128 // Nonzero backing-file offset.
+	if _, err := store.SaveUploadedQCOW2(bytes.NewReader(image), "backed.qcow2", "alice"); err == nil || !strings.Contains(err.Error(), "backing files") {
+		t.Fatalf("unsafe upload: %v", err)
+	}
+	files, err := os.ReadDir(store.userUploadPath("alice"))
+	if err != nil || len(files) != 0 {
+		t.Fatalf("rejected upload remained: %v, %v", files, err)
 	}
 }

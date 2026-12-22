@@ -1,19 +1,22 @@
 package vm
 
 import (
+	"bytes"
 	"encoding/json"
-	domain "github.com/Soham-Kakkar/vm-runner/ctf"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	domain "github.com/Soham-Kakkar/vm-runner/ctf"
+	"github.com/Soham-Kakkar/vm-runner/internal/testutil"
 )
 
 func TestOverlayFailureNeverLaunchesQEMUOrWritesBase(t *testing.T) {
 	dir := t.TempDir()
 	base := filepath.Join(dir, "base.qcow2")
-	if err := os.WriteFile(base, []byte("unchanged base"), 0600); err != nil {
+	if err := os.WriteFile(base, testutil.QCOW2(), 0600); err != nil {
 		t.Fatal(err)
 	}
 	marker := filepath.Join(dir, "qemu-started")
@@ -40,7 +43,7 @@ func TestOverlayFailureNeverLaunchesQEMUOrWritesBase(t *testing.T) {
 		t.Fatal("QEMU launched despite failed overlay")
 	}
 	content, err := os.ReadFile(base)
-	if err != nil || string(content) != "unchanged base" {
+	if err != nil || !bytes.Equal(content, testutil.QCOW2()) {
 		t.Fatal("base image changed")
 	}
 	if _, err := os.Stat(filepath.Join(runtime, "overlay.qcow2")); !os.IsNotExist(err) {
@@ -77,5 +80,79 @@ func TestOverlayUsesAbsoluteBackingPath(t *testing.T) {
 	}
 	if !filepath.IsAbs(info.Backing) {
 		t.Fatalf("backing path is relative: %s", info.Backing)
+	}
+}
+
+func TestUnsafeBaseRejectedBeforeQEMU(t *testing.T) {
+	dir := t.TempDir()
+	image := testutil.QCOW2()
+	image[15] = 128
+	base := filepath.Join(dir, "backed.qcow2")
+	if err := os.WriteFile(base, image, 0600); err != nil {
+		t.Fatal(err)
+	}
+	manager := NewQEMUManager(domain.VMConfig{ImagePath: base, ImageFormat: "qcow2"}, dir)
+	if err := manager.Start(); err == nil || !strings.Contains(err.Error(), "backing files") {
+		t.Fatalf("unsafe base launch: %v", err)
+	}
+	if manager.Cmd != nil || manager.overlayPath != "" {
+		t.Fatal("unsafe image reached QEMU or overlay creation")
+	}
+}
+
+func TestSeedShareSeparatesRuntimeFiles(t *testing.T) {
+	dir := t.TempDir()
+	share := filepath.Join(dir, SeedShareName)
+	if err := os.Mkdir(share, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(share, "seed"), []byte("test"), 0400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "session.json"), []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	option, err := seedShareOption(dir)
+	if err != nil || !strings.Contains(option, "path="+share+",") || !strings.Contains(option, "readonly=on") {
+		t.Fatalf("unsafe share option %q: %v", option, err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "session.json"), filepath.Join(share, "metadata")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seedShareOption(dir); err == nil {
+		t.Fatal("share with an extra file accepted")
+	}
+}
+
+func TestConsoleHasNoMonitorMultiplexor(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "qemu-system-x86_64"), []byte("#!/bin/sh\nexec /bin/sleep 60\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+
+	for _, display := range []string{"terminal", "vnc"} {
+		t.Run(display, func(t *testing.T) {
+			manager := NewQEMUManager(domain.VMConfig{DisplayType: display, MemoryMB: 128}, "")
+			if display == "vnc" {
+				if _, _, err := manager.findFreePorts(); err != nil {
+					t.Skip("VNC requires available local listening ports")
+				}
+			}
+
+			if err := manager.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := manager.Stop(); err != nil {
+					t.Error(err)
+				}
+			})
+
+			args := strings.Join(manager.Cmd.Args, " ")
+			if !strings.Contains(args, "-monitor none") || !strings.Contains(args, "-serial chardev:serial0") || strings.Contains(args, "mon:stdio") {
+				t.Fatalf("monitor is not isolated: %s", args)
+			}
+		})
 	}
 }

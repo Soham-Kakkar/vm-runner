@@ -15,6 +15,7 @@ import (
 	"time"
 
 	domain "github.com/Soham-Kakkar/vm-runner/ctf"
+	"github.com/Soham-Kakkar/vm-runner/internal/qcow2"
 	"github.com/creack/pty"
 )
 
@@ -48,7 +49,12 @@ func NewQEMUManager(config domain.VMConfig, runtimeDir string) *QEMUManager {
 }
 
 func (qm *QEMUManager) Start() error {
-	commonArgs := []string{"-m", fmt.Sprintf("%d", qm.Config.MemoryMB)}
+	commonArgs := []string{
+		"-m", fmt.Sprintf("%d", qm.Config.MemoryMB),
+		"-monitor", "none",
+		"-chardev", "stdio,id=serial0,signal=off",
+		"-serial", "chardev:serial0",
+	}
 
 	if qm.Config.CPUs > 0 {
 		commonArgs = append(commonArgs, "-smp", fmt.Sprintf("%d", qm.Config.CPUs))
@@ -71,7 +77,6 @@ func (qm *QEMUManager) Start() error {
 		commonArgs = append(commonArgs,
 			"-vnc", fmt.Sprintf("127.0.0.1:%d,websocket=127.0.0.1:%d", vncDisplay, wsPort),
 			"-vga", "std",
-			"-serial", "mon:stdio",
 			"-usb",
 			"-device", "usb-tablet", // Absolute pointer for VNC mouse positioning
 			"-device", "virtio-serial-pci",
@@ -79,31 +84,56 @@ func (qm *QEMUManager) Start() error {
 			"-chardev", "qemu-vdagent,id=ch0,name=vdagent,clipboard=on",
 		)
 	} else {
-		commonArgs = append(commonArgs, "-nographic", "-serial", "mon:stdio")
+		commonArgs = append(commonArgs, "-display", "none")
 	}
 
 	args := append([]string{}, commonArgs...)
 	args = append(args, "-net", "none")
 
-	if qm.Config.ImagePath != "" {
-		imageArg := qm.Config.ImagePath
-		if qm.Config.ImageFormat == "qcow2" || qm.Config.ImageFormat == "raw" {
-			if qm.RuntimeDir != "" {
-				qm.overlayPath = filepath.Join(qm.RuntimeDir, "overlay.qcow2")
-				if err := qm.createOverlay(); err != nil {
-					_ = os.Remove(qm.overlayPath)
-					return fmt.Errorf("create session overlay: %w", err)
-				}
-				imageArg = qm.overlayPath
-			}
-			args = append(args, "-drive", fmt.Sprintf("file=%s,if=virtio", imageArg))
-		} else {
-			args = append(args, "-hda", imageArg)
-		}
+	share, err := seedShareOption(qm.RuntimeDir)
+
+	if err != nil {
+		return err
 	}
-	// The guest boot service reads the session seed from this 9p share.
-	if qm.RuntimeDir != "" {
-		args = append(args, "-virtfs", fmt.Sprintf("local,path=%s,mount_tag=vmrunner,security_model=none,id=vmrun0", qm.RuntimeDir))
+
+	if share != "" {
+		args = append(args, "-virtfs", share)
+	}
+
+	if qm.Config.ImagePath != "" {
+		imagePath, err := filepath.Abs(qm.Config.ImagePath)
+		if err != nil {
+			return fmt.Errorf("resolve base image: %w", err)
+		}
+
+		format := qm.Config.ImageFormat
+		if format != "qcow2" && format != "raw" {
+			return fmt.Errorf("unsupported VM image format %q", format)
+		}
+
+		if format == "qcow2" {
+			file, err := os.Open(imagePath)
+			if err != nil {
+				return fmt.Errorf("open base image: %w", err)
+			}
+			err = qcow2.Validate(file)
+			_ = file.Close()
+			if err != nil {
+				return fmt.Errorf("validate base image: %w", err)
+			}
+		}
+
+		if qm.RuntimeDir != "" {
+			qm.overlayPath = filepath.Join(qm.RuntimeDir, "overlay.qcow2")
+			if err := qm.createOverlay(); err != nil {
+				_ = os.Remove(qm.overlayPath)
+				return fmt.Errorf("create session overlay: %w", err)
+			}
+			imagePath = qm.overlayPath
+			format = "qcow2"
+		}
+
+		args = append(args, "-drive", fmt.Sprintf("file=%s,format=%s,if=virtio", escapeOption(imagePath), format))
 	}
 
 	qm.Cmd = exec.Command("qemu-system-x86_64", args...)

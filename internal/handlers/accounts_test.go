@@ -12,6 +12,7 @@ import (
 
 	domain "github.com/Soham-Kakkar/vm-runner/ctf"
 	"github.com/Soham-Kakkar/vm-runner/internal/service"
+	"github.com/Soham-Kakkar/vm-runner/internal/testutil"
 	"github.com/Soham-Kakkar/vm-runner/storage"
 )
 
@@ -74,7 +75,7 @@ func TestRegularAccountsCanCreateManageAndSolveCTFs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := file.Write([]byte{'Q', 'F', 'I', 0xfb}); err != nil {
+		if _, err := file.Write(testutil.QCOW2()); err != nil {
 			t.Fatal(err)
 		}
 		if err := form.Close(); err != nil {

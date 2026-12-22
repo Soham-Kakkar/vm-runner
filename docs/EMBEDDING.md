@@ -37,7 +37,9 @@ Construct `engine.New(store, engine.Config{...})` with:
   The default permits authenticated identities to access published, public CTFs
   within their schedules. The bundled server adds creator/admin previews.
 - Optional `ResourceLimits` and a `LaunchVM` implementation. Defaults use QEMU
-  and the bundled resource budgets.
+  and the bundled resource budgets. A custom launcher receives the runtime
+  directory; the session seed is at `seed-share/seed`. Expose only that
+  subdirectory read-only to the guest.
 
 After constructing the manager, call `StartSession(questionID, userID)` with
 an identity authenticated by your application. Use `RegisterOutput` to consume

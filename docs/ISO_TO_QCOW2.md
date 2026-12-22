@@ -85,7 +85,8 @@ Before finalizing, ensure `ctf` has no sudo or other administrative privileges,
 lock root and any temporary administrator logins, and keep challenge assets
 readable by the users that need them. Unmount the provisioning share and shut
 down from inside the guest with `poweroff`. Wait for QEMU to exit, then check the
-disk on the host.
+disk on the host. Upload standalone qcow2 images only (no backing files or
+external data files).
 
 ```sh
 qemu-img check build/challenge.qcow2
@@ -119,7 +120,7 @@ qemu-img check build/challenge.qcow2
 7. Stop the session, log out, and solve with a second account. Confirm the new
    session produces a different flag and the owner can view both scores.
 
-At runtime, the service mounts the `vmrunner` 9p share, copies the seed into
+At runtime, the service mounts the read-only `vmrunner` 9p seed share, copies the seed into
 private storage, unmounts the share, and generates flags as the restricted user.
 The provisioning share uses a separate tag, `share`. A manual fake-seed test
 checks the generator; the full service needs the server's runtime share.

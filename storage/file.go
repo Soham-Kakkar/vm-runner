@@ -18,6 +18,7 @@ import (
 	"time"
 
 	domain "github.com/Soham-Kakkar/vm-runner/ctf"
+	"github.com/Soham-Kakkar/vm-runner/internal/qcow2"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -187,23 +188,37 @@ func (s *FileStore) SaveUploadedQCOW2(src io.Reader, originalName, username stri
 	}
 
 	path := filepath.Join(uploadDir, base+"-"+suffix+".qcow2")
-	dst, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	dst, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 
 	if err != nil {
 		return "", err
 	}
 
-	defer dst.Close()
+	accepted := false
+	defer func() {
+		_ = dst.Close()
+		if !accepted {
+			_ = os.Remove(path)
+		}
+	}()
 
 	if _, err := dst.Write(header[:]); err != nil {
-		_ = os.Remove(path)
 		return "", err
 	}
 
 	if _, err := io.Copy(dst, src); err != nil {
-		_ = os.Remove(path)
 		return "", err
 	}
+
+	if err := qcow2.Validate(dst); err != nil {
+		return "", err
+	}
+
+	if err := dst.Close(); err != nil {
+		return "", err
+	}
+
+	accepted = true
 
 	return path, nil
 }

@@ -25,8 +25,8 @@ the server.
 ## Features
 
 - **Browser consoles:** serial access through xterm.js and WebSockets, or graphical
-  access through noVNC. Graphical guests can support clipboard integration through
-  `spice-vdagent`.
+  access through noVNC. QEMU monitor access is disabled. Graphical guests can
+  support clipboard integration through `spice-vdagent`.
 - **CTF authoring:** upload qcow2 images, configure questions, and manage publication
   status and visibility through the web maker. Questions receive UUID-based IDs
   that remain stable during edits.
@@ -36,6 +36,8 @@ the server.
   its configured schedule. Creators and administrators can preview unavailable CTFs.
 - **Answer privacy:** solver API responses omit stored flags, including challenges
   nested in session responses. Creators retain access for editing.
+- **Image isolation:** standalone qcow2 validation and a read-only seed share
+  separate from VM logs, overlays and session metadata.
 - **Resource budgets:** configurable per-user and global session limits, aggregate
   guest RAM and vCPU budgets, and per-VM resource and duration ceilings.
 - **Request limits:** per-IP limits for API requests, authentication, and VM launches,
