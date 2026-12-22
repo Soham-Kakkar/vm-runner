@@ -114,7 +114,7 @@ func (sm *SessionManager) saveSessionToDisk(s *storage.Session) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
+	return storage.WriteFileAtomic(path, data, 0o644)
 }
 
 func (sm *SessionManager) deleteSessionFromDisk(sessionID string) error {

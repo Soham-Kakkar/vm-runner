@@ -294,9 +294,14 @@ func (h *HTTPHandler) handleCTFActions(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		previousUpdate := ctf.UpdatedAt
 		ctf.Status = storage.CTFStatusPublished
 		ctf.UpdatedAt = time.Now().UTC()
-		if err := h.challengeStore.CreateCTF(ctf); err != nil {
+		if err := h.challengeStore.UpdateCTF(ctf, previousUpdate); err != nil {
+			if errors.Is(err, storage.ErrCTFConflict) {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
 			http.Error(w, "failed to publish ctf", http.StatusInternalServerError)
 			return
 		}
@@ -310,9 +315,14 @@ func (h *HTTPHandler) handleCTFActions(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		previousUpdate := ctf.UpdatedAt
 		ctf.Status = storage.CTFStatusDisabled
 		ctf.UpdatedAt = time.Now().UTC()
-		if err := h.challengeStore.CreateCTF(ctf); err != nil {
+		if err := h.challengeStore.UpdateCTF(ctf, previousUpdate); err != nil {
+			if errors.Is(err, storage.ErrCTFConflict) {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
 			http.Error(w, "failed to disable ctf", http.StatusInternalServerError)
 			return
 		}
@@ -386,7 +396,11 @@ func (h *HTTPHandler) handleUpdateCTF(w http.ResponseWriter, r *http.Request, ct
 		http.Error(w, "select an image uploaded by your account", http.StatusForbidden)
 		return
 	}
-	if err := h.challengeStore.CreateCTF(updated); err != nil {
+	if err := h.challengeStore.UpdateCTF(updated, existing.UpdatedAt); err != nil {
+		if errors.Is(err, storage.ErrCTFConflict) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
 		http.Error(w, "failed to update ctf", http.StatusInternalServerError)
 		return
 	}

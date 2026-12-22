@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -168,5 +169,55 @@ func TestQuestionIDGenerationFailureReturnsError(t *testing.T) {
 	defer uuid.SetRand(nil)
 	if _, err := NormalizeChallengeForMaker(Challenge{Title: "Test"}, VMConfig{}); !errors.Is(err, ErrChallengeIDGeneration) {
 		t.Fatalf("generation failure: %v", err)
+	}
+}
+
+func TestConcurrentPersistenceUpdates(t *testing.T) {
+	store := NewFileStore(t.TempDir())
+	if err := store.CreateCTF(CTF{ID: "lab"}); err != nil {
+		t.Fatal(err)
+	}
+	const count = 20
+	var wg sync.WaitGroup
+	for i := 0; i < count; i++ {
+		wg.Go(func() {
+			if _, err := store.IncrementScore("lab", "alice"); err != nil {
+				t.Error(err)
+			}
+			if err := store.AppendTelemetry("lab", TelemetryEvent{User: "alice"}); err != nil {
+				t.Error(err)
+			}
+			if err := store.CreateChallenge("lab", Challenge{ID: uuid.NewString()}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	board, err := store.GetScores("lab")
+	if err != nil || len(board.Scores) != 1 || board.Scores[0].Score != count {
+		t.Fatalf("lost score updates: %+v, %v", board, err)
+	}
+	events, err := store.ListTelemetry("lab")
+	if err != nil || len(events) != count {
+		t.Fatalf("expected %d telemetry events, got %d: %v", count, len(events), err)
+	}
+	ctf, err := store.GetCTF("lab")
+	if err != nil || len(ctf.Challenges) != count {
+		t.Fatalf("expected %d challenges, got %d: %v", count, len(ctf.Challenges), err)
+	}
+}
+
+func TestCTFUpdateRejectsStaleSnapshot(t *testing.T) {
+	store := NewFileStore(t.TempDir())
+	original := CTF{ID: "lab", Status: CTFStatusDraft}
+	if err := store.CreateCTF(original); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateChallenge("lab", Challenge{ID: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	original.Status = CTFStatusPublished
+	if err := store.UpdateCTF(original, original.UpdatedAt); !errors.Is(err, ErrCTFConflict) {
+		t.Fatalf("expected stale update conflict, got %v", err)
 	}
 }

@@ -162,7 +162,7 @@ go vet ./...
 - [x] JWT authentication, password hashing, and ownership checks.
 - [x] Per-user and global VM resource budgets.
 - [x] Publication status and schedule enforcement, with builder previews.
-- [ ] Atomic file persistence and serialized score updates.
+- [x] Atomic file persistence and serialized score updates.
 - [ ] Retention policies for stopped-session overlays and session history.
 - [ ] WebSocket lifecycle cleanup, message limits, and connection deadlines.
 - [ ] Optional guest networking through tap/bridge interfaces and firewall rules.

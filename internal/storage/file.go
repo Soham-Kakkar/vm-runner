@@ -144,6 +144,9 @@ type Scoreboard struct {
 
 type FileStore struct {
 	userMu        sync.Mutex
+	ctfMu         sync.Mutex
+	telemetryMu   sync.Mutex
+	scoreMu       sync.Mutex
 	basePath      string
 	ctfPath       string
 	userPath      string
@@ -413,23 +416,7 @@ func (s *FileStore) saveUsers(users []User) error {
 	if err := os.MkdirAll(s.basePath, 0o700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(s.basePath, ".users-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), s.userPath)
+	return WriteFileAtomic(s.userPath, data, 0o600)
 }
 
 func (s *FileStore) telemetryDir(ctfID string) string {
@@ -445,6 +432,8 @@ func (s *FileStore) telemetryScoresPath(ctfID string) string {
 }
 
 func (s *FileStore) AppendTelemetry(ctfID string, event TelemetryEvent) error {
+	s.telemetryMu.Lock()
+	defer s.telemetryMu.Unlock()
 	if ctfID == "" {
 		return fmt.Errorf("ctf id is required")
 	}
@@ -470,7 +459,7 @@ func (s *FileStore) AppendTelemetry(ctfID string, event TelemetryEvent) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.telemetryEventsPath(ctfID), data, 0o644)
+	return WriteFileAtomic(s.telemetryEventsPath(ctfID), data, 0o644)
 }
 
 func (s *FileStore) ListTelemetry(ctfID string) ([]TelemetryEvent, error) {
@@ -509,6 +498,8 @@ func (s *FileStore) GetScores(ctfID string) (Scoreboard, error) {
 }
 
 func (s *FileStore) IncrementScore(ctfID, username string) (Scoreboard, error) {
+	s.scoreMu.Lock()
+	defer s.scoreMu.Unlock()
 	if ctfID == "" || username == "" {
 		return Scoreboard{}, fmt.Errorf("ctf id and username are required")
 	}
@@ -538,7 +529,7 @@ func (s *FileStore) IncrementScore(ctfID, username string) (Scoreboard, error) {
 	if err != nil {
 		return Scoreboard{}, err
 	}
-	if err := os.WriteFile(s.telemetryScoresPath(ctfID), data, 0o644); err != nil {
+	if err := WriteFileAtomic(s.telemetryScoresPath(ctfID), data, 0o644); err != nil {
 		return Scoreboard{}, err
 	}
 	return board, nil
@@ -591,6 +582,12 @@ func (s *FileStore) GetChallenge(id string) (Challenge, error) {
 }
 
 func (s *FileStore) CreateCTF(ctf CTF) error {
+	s.ctfMu.Lock()
+	defer s.ctfMu.Unlock()
+	return s.saveCTF(ctf)
+}
+
+func (s *FileStore) saveCTF(ctf CTF) error {
 	if err := os.MkdirAll(s.ctfPath, 0o755); err != nil {
 		return err
 	}
@@ -599,10 +596,28 @@ func (s *FileStore) CreateCTF(ctf CTF) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
+	return WriteFileAtomic(path, data, 0o644)
 }
 
+// UpdateCTF rejects changes based on a snapshot that has since been modified.
+func (s *FileStore) UpdateCTF(ctf CTF, expectedUpdatedAt time.Time) error {
+	s.ctfMu.Lock()
+	defer s.ctfMu.Unlock()
+	current, err := s.GetCTF(ctf.ID)
+	if err != nil {
+		return err
+	}
+	if !current.UpdatedAt.Equal(expectedUpdatedAt) {
+		return ErrCTFConflict
+	}
+	return s.saveCTF(ctf)
+}
+
+var ErrCTFConflict = errors.New("ctf was modified; reload and try again")
+
 func (s *FileStore) CreateChallenge(ctfID string, challenge Challenge) error {
+	s.ctfMu.Lock()
+	defer s.ctfMu.Unlock()
 	ctf, err := s.GetCTF(ctfID)
 	if err != nil {
 		return err
@@ -612,7 +627,7 @@ func (s *FileStore) CreateChallenge(ctfID string, challenge Challenge) error {
 	challenge.UpdatedAt = challenge.CreatedAt
 	ctf.Challenges = append(ctf.Challenges, challenge)
 	ctf.UpdatedAt = time.Now().UTC()
-	return s.CreateCTF(ctf)
+	return s.saveCTF(ctf)
 }
 
 func (s *FileStore) ListCTFs() ([]CTF, error) {
