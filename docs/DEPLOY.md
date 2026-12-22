@@ -68,24 +68,15 @@ session metadata. Reinstall the service in existing images to apply this behavio
 
 ## Maker Flow
 
-Use `docs/ISO_TO_QCOW2.md` for the exact ISO-to-working-CTF checklist. The
-short version is:
-
-1. Install the ISO into a reusable qcow2 disk.
-2. Boot the installed disk with `--share guest-share`.
-3. Inside the guest, install the `ctf` user, `vmrunner` user, helper binary,
-   `place_flags.sh`, and boot service.
-4. Edit and test `place_flags.sh` inside the guest so it creates the expected
-   challenge files.
-5. Shut down the guest cleanly.
-6. Upload the qcow2 in the web maker.
-7. Enter only the question number, name, text, validation style, and flag
-   format in the maker UI.
+Install your chosen ISO with `scripts/install-iso-qcow2.sh`, prepare the guest
+helper with `scripts/prepare-guest-share.sh`, and run `guest-share/provision.sh`
+inside the installed guest. See [image creation](ISO_TO_QCOW2.md) for the complete
+procedure. Upload the resulting disk and configure matching questions in the maker.
 
 At runtime, the server writes `data/runtime/<session>/seed` and exposes that
 directory to QEMU as the `vmrunner` 9p mount. The guest service copies the seed
-to `/run/vmrunner/seed`, runs as the `vmrunner` user, and prepares challenge
-outputs inside the qcow2 image's configured challenge directories.
+to `/run/vmrunner/seed`, detaches the share, runs as the `vmrunner` user, and
+prepares challenge outputs inside the qcow2 image's configured challenge directories.
 
 The generated challenge files are group-readable by the `ctf` group. The
 generator binary, loader script, and seed remain owned by `vmrunner:vmrunner`
