@@ -19,6 +19,22 @@ import (
 	"github.com/creack/pty"
 )
 
+// CheckKVM reports why this process cannot use KVM, which every VM needs.
+func CheckKVM() error {
+	f, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
+
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return errors.New("/dev/kvm not found: enable virtualization in the BIOS or host VM settings, or pass --device /dev/kvm to the container")
+	case errors.Is(err, os.ErrPermission):
+		return errors.New("no permission to use /dev/kvm: add this user to the kvm group (sudo usermod -aG kvm $USER) and log in again")
+	case err != nil:
+		return fmt.Errorf("cannot open /dev/kvm: %w", err)
+	}
+
+	return f.Close()
+}
+
 // QEMUManager manages one QEMU process and its console.
 type QEMUManager struct {
 	Config      domain.VMConfig
@@ -34,6 +50,7 @@ type QEMUManager struct {
 	exitErr     error
 	wg          sync.WaitGroup
 	VNCPort     int
+	ports       []int
 	logFile     *os.File
 	// Sandbox enables QEMU's seccomp filter. It is on by default and needs a
 	// QEMU built with seccomp support.
@@ -78,8 +95,15 @@ func (qm *QEMUManager) Start() error {
 		commonArgs = append(commonArgs, "-enable-kvm")
 	}
 
+	// Once QEMU runs, its ports are released when it exits.
+	defer func() {
+		if qm.Cmd == nil || qm.Cmd.Process == nil {
+			qm.releasePorts()
+		}
+	}()
+
 	if qm.Config.DisplayType == "vnc" {
-		vncPort, wsPort, err := qm.findFreePorts()
+		vncPort, wsPort, err := qm.reservePorts()
 		if err != nil {
 			log.Printf("failed to find free ports for vnc: %v", err)
 			return fmt.Errorf("failed to find free ports: %w", err)
@@ -189,6 +213,7 @@ func (qm *QEMUManager) Start() error {
 	}()
 	go func() {
 		<-qm.done
+		qm.releasePorts()
 		qm.wg.Wait()
 		close(qm.OutputChan)
 		if qm.logFile != nil {
@@ -333,27 +358,48 @@ func (qm *QEMUManager) driveFormat() string {
 	return "qcow2"
 }
 
-func (qm *QEMUManager) findFreePorts() (vncPort, wsPort int, err error) {
-	// QEMU VNC display numbers are relative to port 5900.
-	for p := 5902; p < 6000; p++ {
-		if qm.isPortAvailable(p) {
-			vncPort = p
-			break
+// vncPorts holds the ports given to running VMs. Probing alone is not enough:
+// two VMs starting together would both find the same port free.
+var vncPorts = struct {
+	sync.Mutex
+	used map[int]bool
+}{used: make(map[int]bool)}
+
+// reservePorts picks a VNC port and a WebSocket port that no other VM in
+// this process holds. releasePorts gives them back.
+func (qm *QEMUManager) reservePorts() (vncPort, wsPort int, err error) {
+	vncPorts.Lock()
+	defer vncPorts.Unlock()
+	pick := func(from, to int) int {
+		for p := from; p < to; p++ {
+			if !vncPorts.used[p] && qm.isPortAvailable(p) {
+				return p
+			}
 		}
+		return 0
 	}
 
-	for p := 5702; p < 5800; p++ {
-		if qm.isPortAvailable(p) {
-			wsPort = p
-			break
-		}
-	}
+	// QEMU VNC display numbers are relative to port 5900.
+	vncPort, wsPort = pick(5902, 6000), pick(5702, 5800)
 
 	if vncPort == 0 || wsPort == 0 {
 		return 0, 0, fmt.Errorf("no free ports available")
 	}
 
+	vncPorts.used[vncPort], vncPorts.used[wsPort] = true, true
+	qm.ports = []int{vncPort, wsPort}
 	return vncPort, wsPort, nil
+}
+
+func (qm *QEMUManager) releasePorts() {
+	vncPorts.Lock()
+	defer vncPorts.Unlock()
+
+	for _, p := range qm.ports {
+		delete(vncPorts.used, p)
+	}
+
+	qm.ports = nil
 }
 
 func (qm *QEMUManager) isPortAvailable(port int) bool {

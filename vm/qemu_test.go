@@ -135,9 +135,10 @@ func TestConsoleHasNoMonitorMultiplexor(t *testing.T) {
 		t.Run(display, func(t *testing.T) {
 			manager := NewQEMUManager(domain.VMConfig{DisplayType: display, MemoryMB: 128}, "")
 			if display == "vnc" {
-				if _, _, err := manager.findFreePorts(); err != nil {
+				if _, _, err := manager.reservePorts(); err != nil {
 					t.Skip("VNC requires available local listening ports")
 				}
+				manager.releasePorts()
 			}
 
 			if err := manager.Start(); err != nil {
@@ -181,4 +182,26 @@ func TestSandboxEnabledByDefault(t *testing.T) {
 			t.Fatalf("sandbox=%v but arguments are: %s", sandbox, args)
 		}
 	}
+}
+
+func TestConcurrentVMsNeverShareVNCPorts(t *testing.T) {
+	first, second := NewQEMUManager(domain.VMConfig{}, ""), NewQEMUManager(domain.VMConfig{}, "")
+	vnc1, ws1, err := first.reservePorts()
+	if err != nil {
+		t.Skip("VNC requires available local listening ports")
+	}
+	vnc2, ws2, err := second.reservePorts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second.releasePorts()
+	if vnc1 == vnc2 || ws1 == ws2 {
+		t.Fatalf("both VMs got ports %d/%d", vnc1, ws1)
+	}
+	// Released ports become available again.
+	first.releasePorts()
+	if vnc, ws, err := second.reservePorts(); err != nil || vnc != vnc1 || ws != ws1 {
+		t.Fatalf("released ports not reused: %d/%d, %v", vnc, ws, err)
+	}
+	second.releasePorts()
 }

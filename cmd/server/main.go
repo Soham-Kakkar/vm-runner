@@ -17,10 +17,15 @@ import (
 	handler "github.com/Soham-Kakkar/vm-runner/internal/handlers"
 	"github.com/Soham-Kakkar/vm-runner/internal/service"
 	"github.com/Soham-Kakkar/vm-runner/storage"
+	"github.com/Soham-Kakkar/vm-runner/vm"
 )
 
 func main() {
 	loadDotEnv(".env")
+
+	if err := vm.CheckKVM(); err != nil {
+		log.Fatalf("KVM is required: %v", err)
+	}
 
 	dataDir := os.Getenv("VMRUNNER_DATA_DIR")
 
