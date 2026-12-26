@@ -51,6 +51,7 @@ type SessionManager struct {
 	solveEvents chan<- FlagFoundEvent
 	secret      []byte
 	runtimeDir  string
+	retention   time.Duration
 	quota       *resourceQuota
 	launchVM    func(domain.VMConfig, string) (Runtime, error)
 	starting    sync.WaitGroup
@@ -94,15 +95,22 @@ func New(store Store, cfg Config) (*SessionManager, error) {
 		solveEvents: cfg.FlagFound,
 		secret:      append([]byte(nil), cfg.Secret...),
 		runtimeDir:  cfg.RuntimeDir,
+		retention:   cfg.FinishedSessionRetention,
 		quota:       newResourceQuota(limits),
 		closed:      make(chan struct{}),
 		launchVM:    cfg.LaunchVM,
 		authorize:   cfg.Authorize,
 	}
 
+	if sm.retention <= 0 {
+		sm.retention = DefaultFinishedSessionRetention
+	}
+
 	if err := sm.loadPersistedSessions(); err != nil {
 		return nil, fmt.Errorf("recover sessions: %w", err)
 	}
+
+	sm.removeStaleRuntimes()
 
 	go sm.sessionWatcher()
 	return sm, nil
@@ -118,17 +126,53 @@ func (sm *SessionManager) loadPersistedSessions() error {
 	// Persisted metadata cannot resume a VM after a server restart.
 	for _, session := range sessions {
 		if session.Status == domain.SessionStatusActive {
-			now := time.Now().UTC()
 			session.Status = domain.SessionStatusStopped
-			session.StoppedAt = &now
 			if err := sm.store.DeleteSession(session.ID); err != nil {
 				return err
 			}
+		}
+		if session.StoppedAt == nil {
+			now := time.Now().UTC()
+			session.StoppedAt = &now
 		}
 		sm.sessions[session.ID] = &sessionRecord{session: &session}
 	}
 
 	return nil
+}
+
+// removeStaleRuntimes deletes session directories left by an earlier process.
+// No VM survives a restart, so none of them can be resumed. Only UUID-named
+// entries are touched, since the runtime directory may hold other files.
+func (sm *SessionManager) removeStaleRuntimes() {
+	entries, err := os.ReadDir(sm.runtimeDir)
+
+	if err != nil {
+		log.Printf("failed to list runtime directory: %v", err)
+		return
+	}
+
+	for _, entry := range entries {
+		if _, err := uuid.Parse(entry.Name()); err != nil || !entry.IsDir() {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(sm.runtimeDir, entry.Name())); err != nil {
+			log.Printf("failed to remove stale runtime %s: %v", entry.Name(), err)
+		}
+	}
+}
+
+// pruneFinished forgets sessions that ended more than the retention period ago.
+func (sm *SessionManager) pruneFinished(now time.Time) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+
+	for id, record := range sm.sessions {
+		stopped := record.session.StoppedAt
+		if record.session.Status != domain.SessionStatusActive && stopped != nil && now.Sub(*stopped) > sm.retention {
+			delete(sm.sessions, id)
+		}
+	}
 }
 
 // Recheck live CTF settings so disabling or ending a CTF also stops existing VMs.
@@ -141,6 +185,7 @@ func (sm *SessionManager) sessionWatcher() {
 		case <-sm.closed:
 			return
 		case now := <-ticker.C:
+			sm.pruneFinished(now)
 			sm.mu.RLock()
 			var ids []string
 			for id, record := range sm.sessions {
@@ -380,6 +425,7 @@ func (sm *SessionManager) finishSession(record *sessionRecord) {
 
 		record.historyMu.Lock()
 		record.outputSink = nil
+		record.history = nil
 		record.historyMu.Unlock()
 
 		record.persistMu.Lock()
@@ -387,6 +433,13 @@ func (sm *SessionManager) finishSession(record *sessionRecord) {
 			log.Printf("failed to delete session %s: %v", record.session.ID, err)
 		}
 		record.persistMu.Unlock()
+
+		// The VM has exited, so its overlay, seed and log are no longer needed.
+		if record.runtime != nil {
+			if err := os.RemoveAll(filepath.Join(sm.runtimeDir, record.session.ID)); err != nil {
+				log.Printf("failed to remove runtime for session %s: %v", record.session.ID, err)
+			}
+		}
 
 		if record.done != nil {
 			close(record.done)

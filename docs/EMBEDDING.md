@@ -39,7 +39,13 @@ Construct `engine.New(store, engine.Config{...})` with:
 - Optional `ResourceLimits` and a `LaunchVM` implementation. Defaults use QEMU
   and the bundled resource budgets. A custom launcher receives the runtime
   directory; the session seed is at `seed-share/seed`. Expose only that
-  subdirectory read-only to the guest.
+  subdirectory read-only to the guest. The bundled QEMU launcher runs QEMU
+  under its seccomp sandbox; set `Sandbox` to false on a `vm.QEMUManager`
+  before `Start` for QEMU builds without seccomp.
+- An optional `FinishedSessionRetention`: how long ended sessions remain
+  readable through `GetSession`, ten minutes by default. Each session's runtime
+  directory is deleted when its VM exits, and UUID-named directories left in
+  `RuntimeDir` by an earlier process are deleted at startup.
 
 After constructing the manager, call `StartSession(questionID, userID)` with
 an identity authenticated by your application. Use `RegisterOutput` to consume

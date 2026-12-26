@@ -13,6 +13,7 @@ import (
 	"github.com/Soham-Kakkar/vm-runner/ctf"
 	"github.com/Soham-Kakkar/vm-runner/engine"
 	"github.com/Soham-Kakkar/vm-runner/storage"
+	"github.com/Soham-Kakkar/vm-runner/vm"
 )
 
 func CanAccessCTF(user *storage.User, challenge ctf.CTF, now time.Time) bool {
@@ -22,6 +23,7 @@ func CanAccessCTF(user *storage.User, challenge ctf.CTF, now time.Time) bool {
 func NewSessionManager(store *storage.FileStore, events chan<- engine.FlagFoundEvent) (*engine.SessionManager, error) {
 	return engine.New(store, engine.Config{
 		Secret: []byte(os.Getenv("VMRUNNER_SECRET")), RuntimeDir: store.RuntimePath(), FlagFound: events,
+		LaunchVM: launchQEMU(sandboxEnv()),
 		Limits: engine.ResourceLimits{
 			PerUser:         quotaEnv("VMRUNNER_MAX_SESSIONS_PER_USER", 1),
 			Sessions:        quotaEnv("VMRUNNER_MAX_SESSIONS", 4),
@@ -48,6 +50,27 @@ func NewSessionManager(store *storage.FileStore, events chan<- engine.FlagFoundE
 			return nil
 		},
 	})
+}
+
+// launchQEMU starts the bundled QEMU backend with the sandbox setting applied.
+func launchQEMU(sandbox bool) func(ctf.VMConfig, string) (engine.Runtime, error) {
+	return func(config ctf.VMConfig, runtimeDir string) (engine.Runtime, error) {
+		manager := vm.NewQEMUManager(config, runtimeDir)
+		manager.Sandbox = sandbox
+		return manager, manager.Start()
+	}
+}
+
+// sandboxEnv reads VMRUNNER_QEMU_SANDBOX. Only an explicit off value disables
+// the sandbox, for QEMU builds without seccomp support.
+func sandboxEnv() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("VMRUNNER_QEMU_SANDBOX"))) {
+	case "0", "false", "off", "no":
+		log.Printf("warning: QEMU sandbox disabled by VMRUNNER_QEMU_SANDBOX")
+		return false
+	default:
+		return true
+	}
 }
 
 func quotaEnv(name string, fallback int) int {

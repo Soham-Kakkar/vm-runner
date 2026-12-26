@@ -156,3 +156,29 @@ func TestConsoleHasNoMonitorMultiplexor(t *testing.T) {
 		})
 	}
 }
+
+func TestSandboxEnabledByDefault(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "qemu-system-x86_64"), []byte("#!/bin/sh\nexec /bin/sleep 60\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+
+	for _, sandbox := range []bool{true, false} {
+		manager := NewQEMUManager(domain.VMConfig{MemoryMB: 128}, "")
+		if !manager.Sandbox {
+			t.Fatal("sandbox is off by default")
+		}
+		manager.Sandbox = sandbox
+		if err := manager.Start(); err != nil {
+			t.Fatal(err)
+		}
+		args := strings.Join(manager.Cmd.Args, " ")
+		if err := manager.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(args, "-sandbox "+sandboxOption); got != sandbox {
+			t.Fatalf("sandbox=%v but arguments are: %s", sandbox, args)
+		}
+	}
+}

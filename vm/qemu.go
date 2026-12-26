@@ -35,7 +35,14 @@ type QEMUManager struct {
 	wg          sync.WaitGroup
 	VNCPort     int
 	logFile     *os.File
+	// Sandbox enables QEMU's seccomp filter. It is on by default and needs a
+	// QEMU built with seccomp support.
+	Sandbox bool
 }
+
+// sandboxOption blocks syscalls a running VM never needs: obsolete calls,
+// privilege changes, starting processes and changing host scheduling.
+const sandboxOption = "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"
 
 func NewQEMUManager(config domain.VMConfig, runtimeDir string) *QEMUManager {
 	return &QEMUManager{
@@ -45,6 +52,7 @@ func NewQEMUManager(config domain.VMConfig, runtimeDir string) *QEMUManager {
 		ErrorChan:  make(chan error, 1),
 		stopChan:   make(chan struct{}),
 		done:       make(chan struct{}),
+		Sandbox:    true,
 	}
 }
 
@@ -54,6 +62,10 @@ func (qm *QEMUManager) Start() error {
 		"-monitor", "none",
 		"-chardev", "stdio,id=serial0,signal=off",
 		"-serial", "chardev:serial0",
+	}
+
+	if qm.Sandbox {
+		commonArgs = append(commonArgs, "-sandbox", sandboxOption)
 	}
 
 	if qm.Config.CPUs > 0 {
@@ -137,6 +149,7 @@ func (qm *QEMUManager) Start() error {
 	}
 
 	qm.Cmd = exec.Command("qemu-system-x86_64", args...)
+	qm.Cmd.SysProcAttr = childProcAttr()
 	log.Println("starting qemu with args:", qm.Cmd.Args)
 	// Create a pty for the QEMU process so the guest sees a real tty.
 	ptyFile, err := pty.Start(qm.Cmd)

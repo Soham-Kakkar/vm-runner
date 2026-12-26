@@ -39,9 +39,17 @@ type Config struct {
 	Authorize func(userID string, definition ctf.CTF, now time.Time) error
 	// LaunchVM defaults to the bundled QEMU backend.
 	LaunchVM func(ctf.VMConfig, string) (Runtime, error)
+	// FinishedSessionRetention is how long ended sessions stay readable through
+	// GetSession before they are forgotten. Zero uses
+	// DefaultFinishedSessionRetention.
+	FinishedSessionRetention time.Duration
 	// FlagFound receives solve notifications. A full channel drops the event;
 	// scoring and telemetry are recorded independently.
 	FlagFound chan<- FlagFoundEvent
 }
+
+// DefaultFinishedSessionRetention keeps ended sessions long enough for
+// clients to read their final status.
+const DefaultFinishedSessionRetention = 10 * time.Minute
 
 var ErrCTFUnavailable = errors.New("this CTF is not currently available")

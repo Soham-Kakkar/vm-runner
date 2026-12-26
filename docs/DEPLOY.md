@@ -39,6 +39,36 @@ original deadline. Launching VMs count, and capacity is freed after exit.
 These are per-process admission budgets for configured guest resources;
 host overhead, cgroups enforcement, and multi-server coordination are separate.
 
+## Upload limits
+
+Each qcow2 upload may be up to 8 GiB, and each account may store up to 16 GiB
+of uploaded images. Set `VMRUNNER_MAX_UPLOAD_MB` and `VMRUNNER_MAX_USER_UPLOAD_MB`
+to change them. Oversized uploads and full quotas return `413`; a second upload
+from the same account while one is running returns `409`. When an upload would
+exceed the account limit, that account's uploads that are not used by any CTF
+and are more than 24 hours old are deleted first. Uploads are written directly
+to the data directory, so make sure it has room for the quotas you allow.
+
+## Connection limits
+
+Request headers must arrive within 10 seconds and idle keep-alive connections
+close after 2 minutes. Other requests have 30 seconds to send their body and a
+minute to receive the response. Uploads have no total time limit but are cut off
+after a minute without data. Terminal sockets accept messages up to 256 KiB and
+VNC sockets up to 1 MiB; both close if the browser stops answering pings for a
+minute. A reverse proxy in front of the server should allow long-lived WebSocket
+connections and large request bodies on `/api/uploads/qcow2`.
+
+## QEMU sandbox
+
+QEMU starts with `-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny`,
+which needs a QEMU built with seccomp support (standard in distribution packages).
+If VMs fail to start with an error about `-sandbox`, install a build with
+seccomp or, knowing that guests are then less contained, set
+`VMRUNNER_QEMU_SANDBOX=off`. QEMU is killed if the server process exits. Run the
+server itself as a dedicated unprivileged user that can access `/dev/kvm` and
+the data directory.
+
 ## VM launch failures
 
 If `qemu-img` cannot create an overlay, the requested launch is cancelled.

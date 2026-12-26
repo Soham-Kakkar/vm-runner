@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	domain "github.com/Soham-Kakkar/vm-runner/ctf"
@@ -14,6 +15,54 @@ import (
 )
 
 var upgrader = websocket.Upgrader{}
+
+const (
+	// Terminal input is keystrokes and pastes; larger messages close the socket.
+	maxTerminalMessageBytes = 256 << 10
+	// noVNC sends input events and clipboard text.
+	maxVNCMessageBytes = 1 << 20
+	pongWait           = time.Minute
+	pingPeriod         = pongWait / 2
+	writeWait          = 10 * time.Second
+)
+
+// keepAlive limits incoming messages and closes connections whose peer stops
+// answering pings. Call the returned function when the connection is done.
+func keepAlive(conn *websocket.Conn, limit int64) func() {
+	conn.SetReadLimit(limit)
+	_ = conn.SetReadDeadline(time.Now().Add(pongWait))
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(pongWait))
+	})
+
+	done := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(pingPeriod)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				// WriteControl may run concurrently with the connection's writer.
+				if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeWait)); err != nil {
+					_ = conn.Close()
+					return
+				}
+			}
+		}
+	}()
+
+	var once sync.Once
+	return func() { once.Do(func() { close(done) }) }
+}
+
+func writeWithDeadline(conn *websocket.Conn, messageType int, data []byte) error {
+	if err := conn.SetWriteDeadline(time.Now().Add(writeWait)); err != nil {
+		return err
+	}
+	return conn.WriteMessage(messageType, data)
+}
 
 type WebSocketHandler struct {
 	sessionManager *engine.SessionManager
@@ -85,6 +134,7 @@ func (h *WebSocketHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 	defer conn.Close()
 	expiry := h.auth.expireSocket(r, conn)
 	defer expiry.Stop()
+	defer keepAlive(conn, maxTerminalMessageBytes)()
 	log.Printf("websocket connection established for session %s from %s", sessionID, r.RemoteAddr)
 	send := make(chan engine.Event, 256)
 
@@ -105,7 +155,7 @@ func (h *WebSocketHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				continue
 			}
-			if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
+			if err := writeWithDeadline(conn, websocket.TextMessage, payload); err != nil {
 				return
 			}
 		}
@@ -174,6 +224,7 @@ func (h *WebSocketHandler) ServeVNC(w http.ResponseWriter, r *http.Request) {
 	defer conn.Close()
 	expiry := h.auth.expireSocket(r, conn)
 	defer expiry.Stop()
+	defer keepAlive(conn, maxVNCMessageBytes)()
 
 	var qemuConn *websocket.Conn
 	dialer := websocket.Dialer{}
@@ -201,7 +252,7 @@ func (h *WebSocketHandler) ServeVNC(w http.ResponseWriter, r *http.Request) {
 				errChan <- err
 				return
 			}
-			if err := qemuConn.WriteMessage(mt, message); err != nil {
+			if err := writeWithDeadline(qemuConn, mt, message); err != nil {
 				errChan <- err
 				return
 			}
@@ -214,7 +265,7 @@ func (h *WebSocketHandler) ServeVNC(w http.ResponseWriter, r *http.Request) {
 				errChan <- err
 				return
 			}
-			if err := conn.WriteMessage(mt, message); err != nil {
+			if err := writeWithDeadline(conn, mt, message); err != nil {
 				errChan <- err
 				return
 			}

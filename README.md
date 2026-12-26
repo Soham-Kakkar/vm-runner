@@ -115,8 +115,37 @@ two vCPUs, and 1800 seconds. Launching VMs count toward these budgets. Configure
 limits with the `VMRUNNER_MAX_*` values in `.env`.
 
 Guests currently run with networking disabled. Budgets and rate limits apply to
-a single server process. Stopped-session overlays are retained; automatic disk
-retention is planned.
+a single server process. When a VM exits, its disk overlay, seed and log are
+deleted; ended sessions stay readable for ten minutes. Runtime directories left
+by a crashed server are removed at the next start.
+
+Each image upload is limited to 8 GiB and each account to 16 GiB of stored
+images. When an account is over its limit, uploads that no CTF uses and that are
+more than a day old are deleted to make room. Configure both limits with
+`VMRUNNER_MAX_UPLOAD_MB` and `VMRUNNER_MAX_USER_UPLOAD_MB`.
+
+## Security model
+
+VM Runner runs disk images supplied by any registered account, so it treats
+every guest as hostile.
+
+- **Isolation from the host.** Guests have no network, no QEMU monitor, and a
+  single read-only share that holds only the session seed. Uploaded qcow2 images
+  are rejected if they reference backing files or external data files. QEMU runs
+  under its seccomp sandbox, which blocks starting processes, changing
+  privileges and other unneeded system calls, and is killed if the server exits.
+- **Not isolated yet.** QEMU runs as the same system user as the server, without
+  cgroup limits. A QEMU escape would reach the server's data directory and
+  secrets. Run the server as a dedicated, unprivileged user.
+- **Flags inside the guest.** A player who gets root in the guest can read the
+  session seed and compute every dynamic flag for that session. Lock the guest's
+  bootloader and remove administrative access before publishing, as described in
+  the [image preparation guide](docs/ISO_TO_QCOW2.md#3-customize-and-finalize-guest).
+  Dynamic flags still differ between sessions, so a leaked flag only works in the
+  session it came from.
+- **Network limits.** Requests have read and write deadlines, uploads must keep
+  making progress, and console sockets limit message sizes and drop clients that
+  stop responding.
 
 ## API overview
 
@@ -172,8 +201,9 @@ and [console example](examples/embedded/main.go).
 - [x] Per-user and global VM resource budgets.
 - [x] Publication status and schedule enforcement, with builder previews.
 - [x] Atomic file persistence and serialized score updates.
-- [ ] Retention policies for stopped-session overlays and session history.
-- [ ] WebSocket lifecycle cleanup, message limits, and connection deadlines.
+- [x] Cleanup of ended-session overlays and console history.
+- [x] Request deadlines, WebSocket message limits, and upload storage quotas.
+- [x] QEMU seccomp sandbox.
 - [ ] Optional guest networking through tap/bridge interfaces and firewall rules.
 - [ ] Automatic graphical guest resizing based on the browser viewport.
 

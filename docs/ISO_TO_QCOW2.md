@@ -83,7 +83,16 @@ configure graphical login and select VNC mode in the maker instead.
 
 Before finalizing, ensure `ctf` has no sudo or other administrative privileges,
 lock root and any temporary administrator logins, and keep challenge assets
-readable by the users that need them. Unmount the provisioning share and shut
+readable by the users that need them.
+
+Lock the bootloader as well. Solvers see the console from power-on, and an
+editable boot menu lets them start a root shell (for example with
+`init=/bin/sh`), read the session seed and compute every flag. With GRUB, set
+`GRUB_TIMEOUT=0`, `GRUB_TIMEOUT_STYLE=hidden` and `GRUB_DISABLE_RECOVERY=true`
+in `/etc/default/grub`, protect menu editing with a GRUB superuser password, and
+check that the default entry still boots without one (on Debian and Ubuntu, mark
+it `--unrestricted`). Regenerate the configuration, then reboot once to confirm
+the guest starts unattended. Other bootloaders have equivalent settings. Unmount the provisioning share and shut
 down from inside the guest with `poweroff`. Wait for QEMU to exit, then check the
 disk on the host. Upload standalone qcow2 images only (no backing files or
 external data files).

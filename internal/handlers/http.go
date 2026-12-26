@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"sort"
@@ -20,9 +21,8 @@ type HTTPHandler struct {
 	store          *storage.FileStore
 	sessionManager *engine.SessionManager
 	auth           *Auth
+	uploads        *uploadLimits
 }
-
-const maxQCOW2UploadBytes = 40 << 30
 
 func NewHTTPHandler(store *storage.FileStore, sm *engine.SessionManager, auth ...*Auth) *HTTPHandler {
 	var authenticator *Auth
@@ -33,7 +33,7 @@ func NewHTTPHandler(store *storage.FileStore, sm *engine.SessionManager, auth ..
 		authenticator = NewAuth(store)
 	}
 
-	return &HTTPHandler{store: store, sessionManager: sm, auth: authenticator}
+	return &HTTPHandler{store: store, sessionManager: sm, auth: authenticator, uploads: newUploadLimits()}
 }
 
 func (h *HTTPHandler) RegisterRoutes(mux *http.ServeMux) {
@@ -153,39 +153,75 @@ func (h *HTTPHandler) handleQCOW2Upload(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxQCOW2UploadBytes)
+	// One upload per user at a time keeps the storage quota check accurate.
+	if !h.uploads.begin(user.Username) {
+		http.Error(w, "another upload is already in progress", http.StatusConflict)
+		return
+	}
 
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
+	defer h.uploads.end(user.Username)
+
+	limit, err := h.uploadAllowance(user.Username)
+
+	if err != nil {
+		log.Printf("upload quota for %s: %v", user.Username, err)
+		http.Error(w, "failed to check upload storage", http.StatusInternalServerError)
+		return
+	}
+
+	if limit <= 0 {
+		http.Error(w, fmt.Sprintf("upload storage quota of %d MiB reached", h.uploads.userBytes>>20), http.StatusRequestEntityTooLarge)
+		return
+	}
+
+	if r.ContentLength > limit+multipartOverheadBytes {
+		http.Error(w, fmt.Sprintf("image exceeds the %d MiB upload limit", limit>>20), http.StatusRequestEntityTooLarge)
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, limit+multipartOverheadBytes)
+	// Stream the file part to its destination instead of spooling it to a
+	// temporary directory, which is often memory-backed.
+	reader, err := r.MultipartReader()
+
+	if err != nil {
 		http.Error(w, fmt.Sprintf("invalid upload: %v", err), http.StatusBadRequest)
 		return
 	}
 
-	defer r.MultipartForm.RemoveAll()
+	for {
+		part, err := reader.NextPart()
 
-	file, header, err := r.FormFile("image")
+		if errors.Is(err, io.EOF) {
+			http.Error(w, "qcow2 file field is required", http.StatusBadRequest)
+			return
+		}
 
-	if err != nil {
-		file, header, err = r.FormFile("qcow2")
-	}
+		if err != nil {
+			writeUploadError(w, err)
+			return
+		}
 
-	if err != nil {
-		http.Error(w, "qcow2 file field is required", http.StatusBadRequest)
+		if (part.FormName() != "image" && part.FormName() != "qcow2") || part.FileName() == "" {
+			_ = part.Close()
+			continue
+		}
+
+		filename := part.FileName()
+		path, err := h.store.SaveUploadedQCOW2(&cappedReader{reader: part, remaining: limit}, filename, user.Username)
+		_ = part.Close()
+
+		if err != nil {
+			writeUploadError(w, err)
+			return
+		}
+
+		writeJSON(w, http.StatusCreated, map[string]string{
+			"image_path": path,
+			"filename":   filename,
+		})
 		return
 	}
-
-	defer file.Close()
-
-	path, err := h.store.SaveUploadedQCOW2(file, header.Filename, user.Username)
-
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	writeJSON(w, http.StatusCreated, map[string]string{
-		"image_path": path,
-		"filename":   header.Filename,
-	})
 }
 
 func (h *HTTPHandler) handleCTFs(w http.ResponseWriter, r *http.Request) {

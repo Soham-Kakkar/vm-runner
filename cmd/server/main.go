@@ -59,7 +59,7 @@ func main() {
 
 	fs := http.FileServer(http.Dir("./web"))
 	mux.Handle("/", fs)
-	server := &http.Server{Addr: ":8080", Handler: handler.NewRequestLimiter().Middleware(mux)}
+	server := handler.NewHTTPServer(":8080", handler.NewRequestLimiter().Middleware(mux))
 	signals, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	shutdownDone := make(chan struct{})
