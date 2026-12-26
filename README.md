@@ -12,8 +12,7 @@
 <p align="center">
   <a href="#features">Features</a> ·
   <a href="#getting-started">Getting started</a> ·
-  <a href="docs/DEPLOY.md">Deployment</a> ·
-  <a href="#roadmap">Roadmap</a>
+  <a href="docs/DEPLOY.md">Deployment</a>
 </p>
 
 VM Runner lets builders publish CTFs backed by reusable disk images. Solvers launch
@@ -194,18 +193,6 @@ The reusable Go packages expose CTF models, dynamic flag generation, session
 management, QEMU execution and anti-cheat telemetry. Applications can supply
 their own authentication, storage and UI. See the [embedding guide](docs/EMBEDDING.md)
 and [console example](examples/embedded/main.go).
-
-## Roadmap
-
-- [x] JWT authentication, password hashing, and ownership checks.
-- [x] Per-user and global VM resource budgets.
-- [x] Publication status and schedule enforcement, with builder previews.
-- [x] Atomic file persistence and serialized score updates.
-- [x] Cleanup of ended-session overlays and console history.
-- [x] Request deadlines, WebSocket message limits, and upload storage quotas.
-- [x] QEMU seccomp sandbox.
-- [ ] Optional guest networking through tap/bridge interfaces and firewall rules.
-- [ ] Automatic graphical guest resizing based on the browser viewport.
 
 ## License
 

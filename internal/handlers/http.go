@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ type HTTPHandler struct {
 	sessionManager *engine.SessionManager
 	auth           *Auth
 	uploads        *uploadLimits
+	answers        *answerLimiter
 }
 
 func NewHTTPHandler(store *storage.Store, sm *engine.SessionManager, auth ...*Auth) *HTTPHandler {
@@ -33,7 +35,7 @@ func NewHTTPHandler(store *storage.Store, sm *engine.SessionManager, auth ...*Au
 		authenticator = NewAuth(store)
 	}
 
-	return &HTTPHandler{store: store, sessionManager: sm, auth: authenticator, uploads: newUploadLimits()}
+	return &HTTPHandler{store: store, sessionManager: sm, auth: authenticator, uploads: newUploadLimits(), answers: newAnswerLimiter()}
 }
 
 func (h *HTTPHandler) RegisterRoutes(mux *http.ServeMux) {
@@ -830,7 +832,17 @@ func (h *HTTPHandler) handleSubmitAnswer(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
+	if retry := h.answers.wait(user.Username); retry > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
+		http.Error(w, "Too many wrong answers. Please wait before trying again.", http.StatusTooManyRequests)
+		return
+	}
+
 	correct, submission, err := h.sessionManager.SubmitAnswer(sessionID, req.Answer, req.LastCommand)
+
+	if err == nil && !correct {
+		h.answers.miss(user.Username)
+	}
 
 	if err != nil {
 		if errors.Is(err, engine.ErrCTFUnavailable) {

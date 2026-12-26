@@ -118,6 +118,7 @@ func TestSessionResponsesHideFlagsWithoutBreakingValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("VMRUNNER_SECRET", "test-secret")
+	t.Setenv("VMRUNNER_ANSWER_RATE_LIMIT_BURST", "3")
 	sm, err := service.NewSessionManager(store, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -162,7 +163,9 @@ func TestSessionResponsesHideFlagsWithoutBreakingValidation(t *testing.T) {
 	for _, attempt := range []struct {
 		answer  string
 		correct bool
-	}{{"wrong", false}, {"flag{second-secret}", true}} {
+	}{{"wrong", false}, {"flag{second-secret}", true}, {"wrong", false}} {
+		// With a burst of 3, the submission after the CTF is disabled below would
+		// get 429 instead of 403 if correct answers counted toward the limit.
 		w := request("POST", "/api/sessions/"+launched.ID+"/submit-answer", `{"answer":"`+attempt.answer+`"}`, http.StatusOK)
 		var result struct {
 			Correct bool `json:"is_correct"`

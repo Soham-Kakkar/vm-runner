@@ -26,7 +26,8 @@ telemetry live in that one database file in the data directory.
 Per IP: API requests and console handshakes default to 120/minute (burst 30),
 login/registration share 10/minute (burst 5), and VM launch requests use 6/minute
 (burst 2). Excess requests return `429` with `Retry-After`; health checks and
-static files are exempt. Rates refill continuously, rather than resetting each
+static files are exempt. Each user also gets 10 wrong answers/minute (burst 5);
+correct answers are not counted. Rates refill continuously, rather than resetting each
 minute. Configure the `*_RATE_LIMIT_*` settings in `.env.example` through `.env`.
 Limits are in memory per server process and reset on restart.
 

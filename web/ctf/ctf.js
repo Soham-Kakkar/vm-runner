@@ -308,11 +308,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ answer, last_command: lastTerminalCommand })
     });
-    const payload = await resp.json();
-    if (resp.ok && payload.is_correct) {
+    // Errors, such as too many wrong answers, come back as plain text.
+    const payload = resp.ok ? await resp.json() : null;
+    if (payload && payload.is_correct) {
       applySolvedState({ toast: true, challengeId: currentChallengeId });
     } else {
-      const errMsg = payload && payload.error ? payload.error : 'Incorrect answer.';
+      const errMsg = payload ? 'Incorrect answer.' : (await resp.text()).trim();
       setFeedback(errMsg, 'error');
       showToast(errMsg, 'error');
     }

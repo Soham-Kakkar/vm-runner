@@ -209,3 +209,48 @@ func (l *RequestLimiter) Middleware(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// answerLimiter limits wrong answers per user so answers cannot be guessed by
+// brute force. Per user rather than per IP, so solvers behind one NAT do not
+// share a budget.
+type answerLimiter struct {
+	mu    sync.Mutex
+	limit requestLimit
+	users map[string]*rate.Limiter
+}
+
+func newAnswerLimiter() *answerLimiter {
+	limit := requestLimit{limitEnv("VMRUNNER_ANSWER_RATE_LIMIT_RPM", 10), limitEnv("VMRUNNER_ANSWER_RATE_LIMIT_BURST", 5)}
+	return &answerLimiter{limit: limit, users: make(map[string]*rate.Limiter)}
+}
+
+func (l *answerLimiter) bucket(user string) *rate.Limiter {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	bucket := l.users[user]
+
+	if bucket == nil {
+		bucket = l.limit.bucket()
+		l.users[user] = bucket
+	}
+
+	return bucket
+}
+
+// wait returns the seconds until user may answer again, or 0.
+func (l *answerLimiter) wait(user string) int {
+	bucket := l.bucket(user)
+	tokens := bucket.TokensAt(time.Now())
+
+	if tokens >= 1 {
+		return 0
+	}
+
+	return int(math.Ceil((1 - tokens) / float64(bucket.Limit())))
+}
+
+// miss charges user for a wrong answer. Answers sent in parallel can all pass
+// wait; each still charges here, so the extra ones lengthen the next wait.
+func (l *answerLimiter) miss(user string) {
+	l.bucket(user).ReserveN(time.Now(), 1)
+}

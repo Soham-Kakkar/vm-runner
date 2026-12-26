@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/time/rate"
 )
 
 func limiterRequest(h http.Handler, method, path, peer, forwarded string) *httptest.ResponseRecorder {
@@ -177,5 +179,17 @@ func TestInvalidRateConfigurationUsesSafeDefaults(t *testing.T) {
 	l := NewRequestLimiter()
 	if l.api.rpm != 120 || l.api.burst != 30 || len(l.trustedProxies) != 0 {
 		t.Fatal("invalid settings disabled protection or granted proxy trust")
+	}
+}
+
+func TestAnswerLimiterChargesWrongAnswersPerUser(t *testing.T) {
+	l := &answerLimiter{limit: requestLimit{10, 2}, users: make(map[string]*rate.Limiter)}
+	l.miss("alice")
+	l.miss("alice")
+	if wait := l.wait("alice"); wait < 1 || wait > 6 {
+		t.Fatalf("wait after burst = %d, want 1-6 seconds", wait)
+	}
+	if wait := l.wait("bob"); wait != 0 {
+		t.Fatalf("another user waits %d seconds", wait)
 	}
 }
