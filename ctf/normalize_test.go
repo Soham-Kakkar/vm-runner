@@ -1,3 +1,6 @@
+// Tests that question IDs are generated once, independently, and fail
+// cleanly when randomness does.
+
 package ctf
 
 import (

@@ -1,163 +1,180 @@
 <h1 align="center">VM Runner</h1>
 
-<p align="center">A self-hosted platform for running virtual machine CTF challenges in the browser.</p>
+<p align="center">A self-hosted CTF platform where every player gets their own virtual machine in the browser.</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Go-1.25.7%2B-00ADD8?logo=go&logoColor=white" alt="Go 1.25.7 or later">
+  <img src="https://img.shields.io/badge/Virtualization-QEMU%2FKVM-FF6600?logo=qemu&logoColor=white" alt="QEMU and KVM">
+  <img src="https://img.shields.io/badge/Storage-SQLite-003B57?logo=sqlite&logoColor=white" alt="SQLite storage">
   <img src="https://img.shields.io/badge/JavaScript-Vanilla-F7DF1E?logo=javascript&logoColor=black" alt="Vanilla JavaScript">
-  <img src="https://img.shields.io/badge/Virtualization-QEMU-FF6600?logo=qemu&logoColor=white" alt="QEMU virtualization">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue?logo=gnu&logoColor=white" alt="GPLv3 license"></a>
 </p>
 
 <p align="center">
   <a href="#features">Features</a> ·
-  <a href="#getting-started">Getting started</a> ·
-  <a href="docs/DEPLOY.md">Deployment</a>
+  <a href="#anti-cheat-per-session-flags">Anti-cheat</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="docs/DEPLOY.md">Deployment</a> ·
+  <a href="docs/EMBEDDING.md">Embedding</a>
 </p>
 
-VM Runner lets builders publish CTFs backed by reusable disk images. Solvers launch
-individual QEMU sessions, interact through a serial terminal or graphical desktop,
-and submit answers without leaving the browser. Each session uses its own disk
-overlay and seed; static flags and session-specific HMAC flags are validated on
-the server.
+
+VM Runner runs CTF challenges as full virtual machines. Builders upload a qcow2
+disk image, write their questions and publish. Players launch a private VM from
+the browser and work in a serial terminal or a graphical desktop. There's no
+client or VPN to set up, and no shared machine for players to trip over each
+other on. Built-in anti-cheat gives each session its own flags, so answers can't
+be passed around.
+
+It is a single Go binary with a SQLite file, and runs on any Linux host with KVM.
 
 ## Features
 
-- **Browser consoles:** serial access through xterm.js and WebSockets, or graphical
-  access through noVNC. QEMU monitor access is disabled. Graphical guests can
-  support clipboard integration through `spice-vdagent`.
-- **CTF authoring:** upload qcow2 images, configure questions, and manage publication
-  status and visibility through the web maker. Questions receive UUID-based IDs
-  that remain stable during edits.
-- **Authentication:** bcrypt password hashes, HttpOnly JWT cookies, role checks,
-  and ownership checks for VM connections. Every account can create and solve CTFs.
-- **Controlled availability:** solver access requires a public, published CTF within
-  its configured schedule. Creators and administrators can preview unavailable CTFs.
-- **Answer privacy:** solver API responses omit stored flags, including challenges
-  nested in session responses. Creators retain access for editing.
-- **Image isolation:** standalone qcow2 validation and a read-only seed share
-  separate from VM logs, overlays and session metadata.
-- **Resource budgets:** configurable per-user and global session limits, aggregate
-  guest RAM and vCPU budgets, and per-VM resource and duration ceilings.
-- **Request limits:** per-IP limits for API requests, authentication, and VM launches,
-  with configurable trusted proxies.
+**Built-in anti-cheat**
+- **Flags can't be shared.** Each player's flag is derived with HMAC from their
+  own session, so a flag posted in a chat or a write-up fails for everyone
+  else. The server stores no flags; it recomputes them to check answers.
+  [How it works](#anti-cheat-per-session-flags).
+- **Answers leave a trail.** Every answer is logged with the last command typed
+  before it, so answers that came out of nowhere stand out.
+- **Guessing doesn't pay.** Wrong answers are rate-limited per player.
 
-## Getting started
+**For players**
+- **A fresh machine every time.** Each session is a private VM from any Linux,
+  BSD or appliance image, on a copy-on-write disk. Break anything; the base
+  image is never touched.
+- **Just a browser.** A serial console (xterm.js) or a graphical desktop
+  (noVNC), with clipboard support for graphical guests.
+- **No reboots between questions.** Switch to another question of the same CTF
+  in the same VM.
 
-### Requirements
+**For builders**
+- **Build in the browser.** The web maker handles images, questions, static or
+  per-session flags, visibility and schedules, with previews before publishing.
+- **Fair scoring.** Each question scores once per player, and flags that show up
+  in the console are detected and scored automatically.
 
-- A Linux host with KVM available and permission to access `/dev/kvm`.
-- Go 1.25.7 or later.
-- `qemu-system-x86_64` and `qemu-img` on `PATH`.
-- A prepared qcow2 challenge image. See [building an image](docs/ISO_TO_QCOW2.md).
+**For operators**
+- **Easy to host.** One Go binary and one SQLite file.
+- **Assumes hostile guests.** No guest network, no QEMU monitor, QEMU under
+  seccomp, and checks that reject unsafe uploaded images.
+- **Predictable load.** Caps on VMs, RAM, vCPUs and session length, per user and
+  server-wide, plus per-IP request limits and upload quotas.
+- **Embeddable.** The engine is a set of Go packages you can
+  [embed](docs/EMBEDDING.md) in your own app, with your own auth, storage and UI.
 
-### Build and configure
+## Anti-cheat: per-session flags
 
-Build the server and guest helper from the repository root:
+A question's flag is a template that you write, such as
+`flag{weak_sudo_rules_<hmac>}`. The text is yours; VM Runner fills in only the
+`<hmac>` part, and differently for every session:
+
+```mermaid
+sequenceDiagram
+    participant S as Server
+    participant G as Player's VM
+    participant P as Player
+    S->>S: session seed = HMAC(server secret, session ID)
+    S->>G: hands over the seed on a read-only share at boot
+    G->>G: guest helper fills in the HMAC part and writes the flag into the challenge
+    P->>G: solves the challenge, finds the flag
+    P->>S: submits flag{weak_sudo_rules_3fa9c}
+    S->>S: recomputes the expected flag for this session and compares
+```
+
+Alice might find `flag{weak_sudo_rules_3fa9c}` while Bob finds
+`flag{weak_sudo_rules_b1e07}` for the same question. The server never stores
+either: it recomputes them from its secret when an answer arrives. A small guest
+helper ([`cmd/vmrunner`](cmd/vmrunner)) and a boot service do the in-guest part;
+see the [image guide](docs/ISO_TO_QCOW2.md).
+Static flags are supported too, for questions where a shared answer is fine.
+
+## Quick start
+
+A running server takes one build, two secrets and one command.
+
+**You need:** a Linux host with KVM (`/dev/kvm` accessible to your user), Go
+1.25.7+, and `qemu-system-x86_64` and `qemu-img` on `PATH`.
 
 ```sh
 go build -o bin/server ./cmd/server
-go build -o bin/vmrunner ./cmd/vmrunner
+cp .env.example .env    # then set the two secrets, e.g. with: openssl rand -hex 32
+./bin/server            # run from the repo root so web/ is found
 ```
 
-Create `.env` from [`.env.example`](.env.example). Generate secrets and set these values:
+For a local run over plain HTTP, also set these in `.env`:
 
 ```dotenv
-VMRUNNER_SECRET=paste-a-generated-secret
-VMRUNNER_JWT_SECRET=paste-another-generated-secret
-VMRUNNER_DATA_DIR=./data
 VMRUNNER_COOKIE_SECURE=false
 VMRUNNER_PUBLIC_ORIGIN=http://localhost:8080
 ```
 
-The server loads `.env` automatically. Run it from the repository root so the
-`web/` directory is available:
-
-```sh
-./bin/server
-```
-
-Open `http://localhost:8080` for the landing page. Sign in to access `/dashboard/`.
-For HTTPS, cookie settings, trusted proxies, and administrator setup, see the
+Open `http://localhost:8080`, register, and go to **Maker** to create a CTF.
+HTTPS, proxies, admin setup and the demo CTF are covered in the
 [deployment notes](docs/DEPLOY.md).
 
-### Create a challenge
+### Make your first challenge
 
-1. Register an account. Creating and solving CTFs use the same account; no role
-   change is required.
-2. Prepare a guest image with the challenge files and, for HMAC flags, the guest
-   helper and initialization service.
-3. Open `/maker/`, upload the image, and configure the questions and validators.
-4. Publish the CTF with public visibility when it is ready for solvers.
+1. **Build an image:** install an OS into a qcow2 disk and add your challenge.
+   For per-session flags, install the guest helper and its boot service. The
+   [image guide](docs/ISO_TO_QCOW2.md) walks through it.
+2. **Create the CTF:** in `/maker/`, upload the image and add questions.
+3. **Publish:** set it to published and public, optionally with a start and end
+   time.
 
-Guest setup and flag placement are covered in the
-[image preparation guide](docs/ISO_TO_QCOW2.md) and
-[guest helper instructions](docs/DEPLOY.md#build-the-guest-helper).
-
-## Availability and session behavior
-
-Solver access requires `status: "published"` and `visibility: "public"`.
-Optional `start_time` and `end_time` fields use RFC 3339 timestamps: the start is
-inclusive and the end is exclusive. Missing bounds impose no time restriction.
-Schedules can be supplied when creating a CTF through the API or in its JSON file.
-An end time must be later than the start time when both are set.
-
-These rules apply to discovery, launches, session reuse, question switching,
-console access, and answer validation, including automatic flag detection.
-Existing solver VMs are checked every second and stopped when their CTF becomes
-unavailable. Creators and administrators retain preview access. Session owners
-can still stop a VM after access is withdrawn.
-
-By default, each user can run one VM. The server allows four VMs with a shared
-budget of 4096 MiB of guest RAM and four vCPUs. Each VM is limited to 2048 MiB,
-two vCPUs, and 1800 seconds. Launching VMs count toward these budgets. Configure
-limits with the `VMRUNNER_MAX_*` values in `.env`.
-
-Guests currently run with networking disabled. Budgets and rate limits apply to
-a single server process. When a VM exits, its disk overlay, seed and log are
-deleted; ended sessions stay readable for ten minutes. Runtime directories left
-by a crashed server are removed at the next start.
-
-Each image upload is limited to 8 GiB and each account to 16 GiB of stored
-images. When an account is over its limit, uploads that no CTF uses and that are
-more than a day old are deleted to make room. Configure both limits with
-`VMRUNNER_MAX_UPLOAD_MB` and `VMRUNNER_MAX_USER_UPLOAD_MB`.
 
 ## Security model
 
-VM Runner runs disk images supplied by any registered account, so it treats
-every guest as hostile.
+Any registered account can upload a disk image, so VM Runner treats every guest
+as hostile.
 
 - **Isolation from the host.** Guests have no network, no QEMU monitor, and a
-  single read-only share that holds only the session seed. Uploaded qcow2 images
-  are rejected if they reference backing files or external data files. QEMU runs
-  under its seccomp sandbox, which blocks starting processes, changing
-  privileges and other unneeded system calls, and is killed if the server exits.
-- **Not isolated yet.** QEMU runs as the same system user as the server, without
-  cgroup limits. A QEMU escape would reach the server's data directory and
-  secrets. Run the server as a dedicated, unprivileged user.
+  single read-only share that holds only the session seed. Uploaded images that
+  point at other files on the host are rejected. QEMU runs under its seccomp
+  sandbox, which blocks starting processes, changing privileges and other
+  unneeded system calls, and it is killed if the server exits.
+  QEMU runs as the same host user as the server, so run the server as a
+  dedicated, unprivileged user.
 - **Flags inside the guest.** A player who gets root in the guest can read the
-  session seed and compute every dynamic flag for that session. Lock the guest's
-  bootloader and remove administrative access before publishing, as described in
-  the [image preparation guide](docs/ISO_TO_QCOW2.md#3-customize-and-finalize-guest).
-  Dynamic flags still differ between sessions, so a leaked flag only works in the
-  session it came from.
+  session seed and compute every flag for that session. Lock the guest's
+  bootloader and remove admin access before publishing, as the
+  [image guide](docs/ISO_TO_QCOW2.md#3-customize-and-finalize-guest) shows.
+  Those flags still only work in that player's own session.
 - **Network limits.** Requests have read and write deadlines, uploads must keep
-  making progress, and console sockets limit message sizes and drop clients that
+  making progress, and console sockets cap message sizes and drop clients that
   stop responding.
 
-## API overview
+## Defaults and limits
 
-Authenticated endpoints use the session cookie. Any signed-in account can create
-CTFs and upload images. Editing, publishing, question management, and telemetry
-require CTF ownership. Regular accounts can select their own uploaded images;
-administrators can also configure server-managed images.
+| | Default | Setting |
+| --- | --- | --- |
+| VMs per user | 1 | `VMRUNNER_MAX_SESSIONS_PER_USER` |
+| VMs per server | 4, sharing 4096 MiB RAM and 4 vCPUs | `VMRUNNER_MAX_SESSIONS`, `VMRUNNER_MAX_TOTAL_MEMORY_MB`, `VMRUNNER_MAX_TOTAL_CPUS` |
+| Per VM | 2048 MiB, 2 vCPUs, 30 minutes | `VMRUNNER_MAX_VM_MEMORY_MB`, `VMRUNNER_MAX_VM_CPUS`, `VMRUNNER_MAX_SESSION_SECONDS` |
+| Image uploads | 8 GiB per file, 16 GiB per account | `VMRUNNER_MAX_UPLOAD_MB`, `VMRUNNER_MAX_USER_UPLOAD_MB` |
+| Requests per IP | 120/min; sign-in 10/min; VM launches 6/min | `VMRUNNER_*_RATE_LIMIT_*` |
+| Wrong answers per user | 10/min | `VMRUNNER_ANSWER_RATE_LIMIT_*` |
+
+Players can only reach a CTF that is **published**, **public** and within its
+schedule. This is checked for every launch, console connection and answer.
+Running VMs are stopped within a second when their CTF closes. Builders can
+always preview their own CTFs.
+
+When a VM exits, its disk, seed and logs are deleted. If an account is over its
+upload quota, images that no CTF uses and that are over a day old are cleared to
+make room. Limits are kept per server process.
+
+## API
+
+Authenticated endpoints use the session cookie. Editing, publishing, questions,
+telemetry and scores require owning the CTF.
 
 | Resource | Endpoints |
 | --- | --- |
-| Authentication | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` |
+| Accounts | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` |
 | CTFs | `GET /api/ctfs`, `POST /api/ctfs`, `GET /api/ctfs/:id`, `PUT /api/ctfs/:id` |
-| Publication | `POST /api/ctfs/:id/publish`, `POST /api/ctfs/:id/disable` |
+| Publishing | `POST /api/ctfs/:id/publish`, `POST /api/ctfs/:id/disable` |
+| Insights | `GET /api/ctfs/:id/telemetry`, `GET /api/ctfs/:id/scores` |
 | Images | `POST /api/uploads/qcow2` |
 | Questions | `GET /api/challenges`, `POST /api/challenges` |
 | Sessions | `POST /api/sessions`, `GET /api/sessions/current`, `GET /api/sessions/:id` |
@@ -168,31 +185,18 @@ administrators can also configure server-managed images.
 ## Project structure
 
 ```text
-cmd/server/          HTTP server and configuration loading
-cmd/vmrunner/        Guest-side HMAC flag helper
-internal/handlers/   HTTP, authentication, rate limits, and WebSocket handlers
-internal/service/    VM sessions, resource quotas, and answer validation
-internal/storage/    SQLite-backed CTFs, users, telemetry, and scores
-internal/vm/         QEMU process and overlay management
-web/                 Landing page, dashboard, maker, and solver interface
-docs/                Deployment and guest image preparation
+cmd/server/         The web app's server
+cmd/vmrunner/       Guest helper that writes per-session flags
+engine/             Sessions: launching, consoles, answers, scoring, quotas
+ctf/                Shared types and access rules
+anticheat/          Per-session flags, flag detection, command telemetry
+vm/                 QEMU processes, disk overlays, console ports
+storage/            SQLite store and uploaded images
+internal/handlers/  HTTP API, accounts, rate limits, WebSockets
+web/                Landing page, dashboard, maker and player UI
+guest-share/        Files to install inside challenge images
+docs/               Deployment, image building and embedding guides
 ```
-
-## Development
-
-Run the test suite with the race detector and check the code with `go vet`:
-
-```sh
-go test -race ./...
-go vet ./...
-```
-
-## Embedding
-
-The reusable Go packages expose CTF models, dynamic flag generation, session
-management, QEMU execution and anti-cheat telemetry. Applications can supply
-their own authentication, storage and UI. See the [embedding guide](docs/EMBEDDING.md)
-and [console example](examples/embedded/main.go).
 
 ## License
 

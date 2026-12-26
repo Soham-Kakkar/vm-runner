@@ -1,3 +1,5 @@
+// Sign-in state shared by every page: who is logged in, sign-out, and a
+// fetch that handles expired logins.
 // JWTs stay in the HttpOnly cookie. Only public profile data enters JavaScript.
 window.vmrunnerAuth = (() => {
   const request = window.fetch.bind(window);

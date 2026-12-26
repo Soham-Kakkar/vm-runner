@@ -1,3 +1,5 @@
+// Package engine runs VM sessions: launching, console traffic, answers,
+// scoring and cleanup. Hosts supply a Store and a way to launch VMs.
 package engine
 
 import (

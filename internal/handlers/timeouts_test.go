@@ -1,3 +1,5 @@
+// Tests that the HTTP server sets its timeouts and still serves requests.
+
 package handler
 
 import (

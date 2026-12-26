@@ -1,3 +1,6 @@
+// Checks that a CTF is still open to the user before a session starts or
+// keeps going.
+
 package engine
 
 import (

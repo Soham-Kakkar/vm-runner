@@ -1,3 +1,5 @@
+// Tests that consoles close on oversized messages.
+
 package handler
 
 import (

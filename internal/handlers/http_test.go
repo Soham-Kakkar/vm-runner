@@ -1,3 +1,5 @@
+// Tests that only a CTF's creator can edit it.
+
 package handler
 
 import (

@@ -1,3 +1,5 @@
+// CTFs and their questions: reading, creating and updating them.
+
 package storage
 
 import (

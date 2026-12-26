@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
+# Runs inside the guest at boot: writes this session's flags into the
+# challenge files. Edit it to place your own flags.
 set -eu
 
 VMRUNNER_BIN="${VMRUNNER_BIN:-/usr/local/bin/vmrunner}"

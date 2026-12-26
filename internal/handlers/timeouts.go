@@ -1,3 +1,6 @@
+// HTTP server timeouts, so slow or stalled clients cannot hold connections
+// open forever.
+
 package handler
 
 import (

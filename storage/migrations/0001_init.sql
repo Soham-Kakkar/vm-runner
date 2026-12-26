@@ -1,3 +1,5 @@
+-- First schema: every table the store uses.
+
 -- Times are Unix nanoseconds in UTC, so they sort and compare exactly.
 -- vm_config columns hold a ctf.VMConfig as JSON.
 

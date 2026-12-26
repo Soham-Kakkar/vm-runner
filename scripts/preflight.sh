@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
+# Checks a mounted challenge image has the vmrunner user, helper and boot
+# service before you upload it.
 set -eu
 
 image_root="${1:-}"

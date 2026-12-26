@@ -1,3 +1,5 @@
+// Helpers shared by the engine tests.
+
 package engine
 
 import (

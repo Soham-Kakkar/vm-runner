@@ -1,3 +1,6 @@
+// Tests resource budgets with a fake VM: reservations, launch failures,
+// crashes and shutdown.
+
 package engine
 
 import (

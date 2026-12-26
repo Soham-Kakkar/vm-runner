@@ -1,3 +1,5 @@
+// Package ctf holds the shared data types (CTFs, questions, sessions and
+// scores) and the rules that apply to them.
 package ctf
 
 import "time"

@@ -1,3 +1,6 @@
+// Cleans up the VM settings and questions sent from the CTF maker, filling
+// in defaults and question IDs.
+
 package ctf
 
 import (

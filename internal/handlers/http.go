@@ -1,3 +1,5 @@
+// Package handler is the bundled web app's HTTP layer: routes, accounts,
+// limits, uploads and consoles.
 package handler
 
 import (

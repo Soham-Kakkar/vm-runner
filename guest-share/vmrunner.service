@@ -1,3 +1,5 @@
+# systemd service that copies the session seed from its share at boot and runs
+# place_flags.sh.
 [Unit]
 Description=VMRunner guest bootstrap for CTF flag generation
 After=local-fs.target

@@ -1,3 +1,5 @@
+// Play page: launches a VM, connects the terminal or VNC console, and
+// submits answers.
 document.addEventListener('DOMContentLoaded', async () => {
   await window.vmrunnerAuth.ready;
   if (!window.vmrunnerAuth.user) return;

@@ -1,4 +1,6 @@
 #!/sbin/openrc-run
+# OpenRC service for Alpine guests: copies the session seed from its share at
+# boot and runs place_flags.sh.
 
 description="VMRunner guest bootstrap for CTF flag generation"
 

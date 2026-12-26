@@ -1,3 +1,5 @@
+// Telemetry, solves and the scoreboard.
+
 package storage
 
 import (

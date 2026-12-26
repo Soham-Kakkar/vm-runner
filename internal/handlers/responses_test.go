@@ -1,3 +1,5 @@
+// Tests that flags never leak in API responses, while answers still validate.
+
 package handler
 
 import (

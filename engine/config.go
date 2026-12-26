@@ -1,3 +1,6 @@
+// What the engine needs from its host: the Store and Runtime interfaces and
+// the Config passed to New.
+
 package engine
 
 import (

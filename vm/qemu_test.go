@@ -1,3 +1,5 @@
+// Tests QEMU launch arguments, overlays, image checks and port reservation.
+
 package vm
 
 import (

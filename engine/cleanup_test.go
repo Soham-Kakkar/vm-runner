@@ -1,3 +1,5 @@
+// Tests that ended sessions leave no runtime files or history behind.
+
 package engine
 
 import (

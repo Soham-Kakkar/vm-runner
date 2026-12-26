@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Creates a qcow2 disk and boots an installer ISO on it, for turning any OS
+# into a challenge image.
 set -euo pipefail
 
 usage() {

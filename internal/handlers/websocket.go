@@ -1,3 +1,5 @@
+// Console connections: the serial terminal and VNC WebSockets of a session.
+
 package handler
 
 import (

@@ -1,4 +1,5 @@
-// Package anticheat implements session-specific flag generation and validation.
+// Package anticheat gives every session its own flags and checks answers
+// against them.
 package anticheat
 
 import (

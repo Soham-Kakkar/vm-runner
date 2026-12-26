@@ -1,3 +1,5 @@
+// Rate limits: per-IP request limits and per-user wrong-answer limits.
+
 package handler
 
 import (

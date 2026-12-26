@@ -1,4 +1,5 @@
-// Example of using VMRunner without its web application.
+// Command embedded shows how to use the engine without the bundled web
+// app, with the VM console in your terminal.
 package main
 
 import (

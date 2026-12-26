@@ -1,3 +1,6 @@
+// Removes flags from CTFs and sessions before they reach anyone but the
+// CTF's builder.
+
 package handler
 
 import (

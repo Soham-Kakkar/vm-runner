@@ -1,3 +1,6 @@
+// Caps on VM resources, per user and server-wide, and the reservations that
+// hold capacity while a VM launches and runs.
+
 package engine
 
 import (

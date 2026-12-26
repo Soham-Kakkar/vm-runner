@@ -1,3 +1,5 @@
+// Tests that regular accounts can create, manage and solve CTFs end to end.
+
 package handler
 
 import (

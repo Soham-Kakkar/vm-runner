@@ -1,3 +1,5 @@
+// Tests that unsafe qcow2 headers are rejected and real QEMU images pass.
+
 package qcow2
 
 import (

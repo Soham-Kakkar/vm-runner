@@ -1,3 +1,5 @@
+// Tests the per-IP request limits, proxy handling and wrong-answer limits.
+
 package handler
 
 import (

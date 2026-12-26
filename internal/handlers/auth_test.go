@@ -1,3 +1,5 @@
+// Tests sign-in, JWT checks, origin checks and console ownership.
+
 package handler
 
 import (

@@ -1,3 +1,6 @@
+// Tests that the guest helper and the server agree on flags, and that flags
+// and commands are picked out of console traffic.
+
 package anticheat
 
 import (

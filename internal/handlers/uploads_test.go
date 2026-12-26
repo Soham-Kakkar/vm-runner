@@ -1,3 +1,5 @@
+// Tests upload size limits, quota reclaiming and one upload at a time.
+
 package handler
 
 import (

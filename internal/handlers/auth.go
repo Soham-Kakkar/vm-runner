@@ -1,3 +1,5 @@
+// Accounts and sign-in: passwords, JWT cookies and same-origin checks.
+
 package handler
 
 import (

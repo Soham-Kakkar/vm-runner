@@ -1,3 +1,5 @@
+// Tests moving a running session to another question of the same CTF.
+
 package engine
 
 import (

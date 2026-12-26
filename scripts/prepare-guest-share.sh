@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Builds the guest flag helper into guest-share/, ready for provisioning.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

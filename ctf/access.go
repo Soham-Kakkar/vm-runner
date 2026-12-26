@@ -1,3 +1,5 @@
+// Decides whether a CTF is open right now and who may see it.
+
 package ctf
 
 import (

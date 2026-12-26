@@ -1,3 +1,5 @@
+// Builds the read-only share that hands the guest its session seed.
+
 package vm
 
 import (

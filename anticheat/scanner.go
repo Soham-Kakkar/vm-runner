@@ -1,3 +1,6 @@
+// Spots a session's flag in console output, even when it arrives split
+// across several chunks.
+
 package anticheat
 
 import "strings"

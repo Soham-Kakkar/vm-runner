@@ -1,3 +1,4 @@
+// Dashboard: lists the CTFs you can play or have built.
 document.addEventListener('DOMContentLoaded', async () => {
   await window.vmrunnerAuth.ready;
   if (!window.vmrunnerAuth.user) return;
@@ -53,7 +54,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         <p style="flex-grow: 1;">${ctf.visibility === 'public' ? 'Public Lab' : 'Private Lab'}</p>
         <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border-default);">
           <div style="display: flex; flex-direction: column;">
-            <span style="font-size: 12px; font-weight: 600;">${ctf.challenges?.length || 0} Challenges</span>
+            <span style="font-size: 12px; font-weight: 600;">${ctf.challenges?.length || 0} ${ctf.challenges?.length === 1 ? 'Challenge' : 'Challenges'}</span>
             <span style="font-size: 11px; color: var(--text-dim);">by ${escapeHTML(ctf.maker || 'system')}</span>
           </div>
           <div style="display: flex; gap: 8px;">

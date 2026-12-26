@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Builds the demo CTF disk from an Ubuntu cloud image, with the flag helper
+# installed.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

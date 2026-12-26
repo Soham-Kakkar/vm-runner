@@ -1,3 +1,5 @@
+// User accounts and saved session snapshots.
+
 package storage
 
 import (

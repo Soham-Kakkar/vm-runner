@@ -1,3 +1,6 @@
+// Command vmrunner is the small helper installed inside challenge VMs. It
+// turns the session seed into the flag for a question, so images can place
+// flags at boot.
 package main
 
 import (

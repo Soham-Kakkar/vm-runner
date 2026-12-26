@@ -1,3 +1,6 @@
+// Limits for image uploads: file size, per-user storage quota and one
+// upload per user at a time.
+
 package handler
 
 import (

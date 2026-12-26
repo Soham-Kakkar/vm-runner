@@ -1,3 +1,5 @@
+// Tests that CTF routes follow publication status and schedules.
+
 package handler
 
 import (

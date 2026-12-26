@@ -1,3 +1,6 @@
+// Uploaded disk images: saving, ownership checks, quota use and clearing
+// old unused ones.
+
 package storage
 
 import (

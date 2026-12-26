@@ -1,3 +1,6 @@
+// Rebuilds the commands a solver types from raw terminal traffic, so
+// telemetry can show which command found a flag.
+
 package anticheat
 
 import (

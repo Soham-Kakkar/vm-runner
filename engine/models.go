@@ -1,3 +1,5 @@
+// Events the engine sends out: console output, errors and solves.
+
 package engine
 
 // Event carries console output, errors and solve notifications to a consumer.

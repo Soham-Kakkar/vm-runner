@@ -1,4 +1,6 @@
 #!/bin/sh
+# Alpine version of provision.sh: installs the flag helper and its OpenRC
+# service.
 set -eu
 
 SHARE_DIR="${SHARE_DIR:-/mnt/share}"

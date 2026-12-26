@@ -1,3 +1,4 @@
+// Package testutil holds fixtures shared by tests across packages.
 package testutil
 
 import "encoding/binary"

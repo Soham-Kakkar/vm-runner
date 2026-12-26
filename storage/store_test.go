@@ -1,3 +1,6 @@
+// Tests the store: data surviving restarts, CTF updates, uploads and
+// scoring.
+
 package storage
 
 import (

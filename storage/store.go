@@ -1,3 +1,5 @@
+// Package storage keeps the app's data in SQLite (users, CTFs, sessions,
+// telemetry and solves) and uploaded images on disk.
 package storage
 
 import (

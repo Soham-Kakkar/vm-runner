@@ -1,3 +1,6 @@
+// Tests CTF access rules, including CTFs that close while sessions run or
+// launch.
+
 package engine
 
 import (

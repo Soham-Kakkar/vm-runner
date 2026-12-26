@@ -1,3 +1,5 @@
+// Tests that QEMU dies when the server does.
+
 package vm
 
 import (

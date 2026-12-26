@@ -1,3 +1,5 @@
+// Helpers shared by the handler tests.
+
 package handler
 
 import (

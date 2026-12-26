@@ -1,3 +1,5 @@
+// On Linux, QEMU is killed along with the server.
+
 package vm
 
 import "syscall"

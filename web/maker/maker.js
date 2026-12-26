@@ -1,3 +1,5 @@
+// CTF maker: edit a CTF and its questions, upload its disk image, and view
+// telemetry and scores.
 document.addEventListener('DOMContentLoaded', async () => {
   await window.vmrunnerAuth.ready;
   if (!window.vmrunnerAuth.user) return;

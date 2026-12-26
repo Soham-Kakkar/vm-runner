@@ -1,3 +1,5 @@
+// Tests that a question scores once per user, even across new sessions.
+
 package engine
 
 import (

@@ -1,5 +1,7 @@
 #!/bin/sh
-# Run as root in the installed Linux guest.
+# Run as root inside a freshly installed Linux guest: installs the flag helper,
+# its boot service and the vmrunner user. On Alpine it hands off to
+# provision_alpine.sh.
 set -eu
 share=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 

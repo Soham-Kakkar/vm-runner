@@ -1,3 +1,5 @@
+// Package vm starts and stops QEMU virtual machines and wires up their
+// consoles.
 package vm
 
 import (
