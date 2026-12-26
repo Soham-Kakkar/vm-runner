@@ -173,7 +173,7 @@ cmd/server/          HTTP server and configuration loading
 cmd/vmrunner/        Guest-side HMAC flag helper
 internal/handlers/   HTTP, authentication, rate limits, and WebSocket handlers
 internal/service/    VM sessions, resource quotas, and answer validation
-internal/storage/    JSON-backed CTFs, users, telemetry, and scores
+internal/storage/    SQLite-backed CTFs, users, telemetry, and scores
 internal/vm/         QEMU process and overlay management
 web/                 Landing page, dashboard, maker, and solver interface
 docs/                Deployment and guest image preparation

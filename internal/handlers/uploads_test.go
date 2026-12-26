@@ -17,7 +17,7 @@ import (
 
 type uploadTest struct {
 	t       *testing.T
-	store   *storage.FileStore
+	store   *storage.Store
 	handler *HTTPHandler
 	mux     *http.ServeMux
 	cookie  *http.Cookie
@@ -30,7 +30,7 @@ func newUploadTest(t *testing.T) *uploadTest {
 	t.Helper()
 	t.Setenv("VMRUNNER_MAX_UPLOAD_MB", "1")
 	t.Setenv("VMRUNNER_MAX_USER_UPLOAD_MB", "2")
-	store := storage.NewFileStore(t.TempDir())
+	store := openTestStore(t, t.TempDir())
 	a := testAuth(t, store)
 	if err := store.CreateUser(storage.User{Username: "alice", Role: "user"}, "password"); err != nil {
 		t.Fatal(err)

@@ -40,7 +40,13 @@ func run() error {
 	}
 
 	defer os.RemoveAll(data)
-	store := storage.NewFileStore(data)
+	store, err := storage.Open(data)
+
+	if err != nil {
+		return err
+	}
+
+	defer store.Close()
 	challenge := ctf.Challenge{ID: "example-question", CTFID: "example", Title: "Read the flag", QuestionNo: 1,
 		Validator: ctf.ChallengeValidatorHMAC, Template: "flag{txt+<hmac>_txt}"}
 

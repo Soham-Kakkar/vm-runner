@@ -20,7 +20,7 @@ func CanAccessCTF(user *storage.User, challenge ctf.CTF, now time.Time) bool {
 	return user != nil && ctf.CanAccess(user.Username, strings.EqualFold(user.Role, "admin"), challenge, now)
 }
 
-func NewSessionManager(store *storage.FileStore, events chan<- engine.FlagFoundEvent) (*engine.SessionManager, error) {
+func NewSessionManager(store *storage.Store, events chan<- engine.FlagFoundEvent) (*engine.SessionManager, error) {
 	return engine.New(store, engine.Config{
 		Secret: []byte(os.Getenv("VMRUNNER_SECRET")), RuntimeDir: store.RuntimePath(), FlagFound: events,
 		LaunchVM: launchQEMU(sandboxEnv()),

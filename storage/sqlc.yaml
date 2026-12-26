@@ -1,0 +1,14 @@
+version: "2"
+sql:
+  - engine: sqlite
+    schema: migrations
+    queries: queries
+    gen:
+      go:
+        package: sqlcdb
+        out: internal/sqlcdb
+        emit_empty_slices: true
+overrides:
+  go:
+    rename:
+      solf: Solve

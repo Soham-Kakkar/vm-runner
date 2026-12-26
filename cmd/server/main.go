@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -29,8 +28,13 @@ func main() {
 		dataDir = "./data"
 	}
 
-	_ = os.MkdirAll(filepath.Join(dataDir, "runtime"), 0o755)
-	store := storage.NewFileStore(dataDir)
+	store, err := storage.Open(dataDir)
+
+	if err != nil {
+		log.Fatalf("unable to open data directory %s: %v", dataDir, err)
+	}
+
+	defer store.Close()
 
 	solveEvents := make(chan engine.FlagFoundEvent, 10)
 	sessionManager, err := service.NewSessionManager(store, solveEvents)

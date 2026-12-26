@@ -29,7 +29,7 @@ func TestRegularAccountsCanCreateManageAndSolveCTFs(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	store := storage.NewFileStore(t.TempDir())
+	store := openTestStore(t, t.TempDir())
 	a := testAuth(t, store)
 	cookies := make(map[string]*http.Cookie)
 	for _, username := range []string{"alice", "bob"} {

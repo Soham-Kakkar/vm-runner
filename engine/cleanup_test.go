@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-
-	"github.com/Soham-Kakkar/vm-runner/storage"
 )
 
 func TestEndedSessionRemovesRuntimeAndHistory(t *testing.T) {
@@ -67,7 +65,7 @@ func TestFinishedSessionsAreForgottenAfterRetention(t *testing.T) {
 }
 
 func TestStartupRemovesOnlyStaleSessionRuntimes(t *testing.T) {
-	store := storage.NewFileStore(t.TempDir())
+	store := openTestStore(t, t.TempDir())
 	stale := filepath.Join(store.RuntimePath(), uuid.NewString())
 	other := filepath.Join(store.RuntimePath(), "not-a-session")
 	for _, dir := range []string{stale, other} {

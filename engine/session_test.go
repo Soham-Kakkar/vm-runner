@@ -8,11 +8,10 @@ import (
 	"time"
 
 	domain "github.com/Soham-Kakkar/vm-runner/ctf"
-	"github.com/Soham-Kakkar/vm-runner/storage"
 )
 
 func TestSwitchSessionChallengeReusesVMForSameCTF(t *testing.T) {
-	store := storage.NewFileStore(t.TempDir())
+	store := openTestStore(t, t.TempDir())
 	q1 := domain.Challenge{ID: "q1-text", CTFID: "ctf-a", Title: "Text", Validator: domain.ChallengeValidatorHMAC, Template: "flag{<hmac>}", QuestionNo: 1}
 	q2 := domain.Challenge{ID: "q2-image", CTFID: "ctf-a", Title: "Image", Validator: domain.ChallengeValidatorHMAC, Template: "flag{<hmac>}", QuestionNo: 2}
 	other := domain.Challenge{ID: "q1-other", CTFID: "ctf-b", Title: "Other", Validator: domain.ChallengeValidatorStatic, Flag: "flag"}

@@ -18,7 +18,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-func testAuth(t *testing.T, store *storage.FileStore) *Auth {
+func testAuth(t *testing.T, store *storage.Store) *Auth {
 	t.Helper()
 	t.Setenv("VMRUNNER_JWT_SECRET", strings.Repeat("test-secret-", 4))
 	t.Setenv("VMRUNNER_COOKIE_SECURE", "false")
@@ -26,7 +26,7 @@ func testAuth(t *testing.T, store *storage.FileStore) *Auth {
 	return NewAuth(store)
 }
 
-func authenticatedTestHandler(t *testing.T, store *storage.FileStore, username, role string, r *http.Request) *HTTPHandler {
+func authenticatedTestHandler(t *testing.T, store *storage.Store, username, role string, r *http.Request) *HTTPHandler {
 	t.Helper()
 	if err := store.CreateUser(storage.User{Username: username, Role: role}, "test-password"); err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func authenticatedTestHandler(t *testing.T, store *storage.FileStore, username, 
 }
 
 func TestRegisterLoginLogout(t *testing.T) {
-	store := storage.NewFileStore(t.TempDir())
+	store := openTestStore(t, t.TempDir())
 	h := NewHTTPHandler(store, nil, testAuth(t, store))
 	register := httptest.NewRequest("POST", "/api/auth/register", strings.NewReader(`{"username":"alice","password":"space password ","name":"Alice","id":"123","role":"admin","password_hash":"attacker"}`))
 	rr := httptest.NewRecorder()
@@ -86,7 +86,7 @@ func TestRegisterLoginLogout(t *testing.T) {
 }
 
 func TestJWTValidationAndHeaderImpersonation(t *testing.T) {
-	store := storage.NewFileStore(t.TempDir())
+	store := openTestStore(t, t.TempDir())
 	if err := store.CreateUser(storage.User{Username: "alice", Role: "user"}, "password"); err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestJWTValidationAndHeaderImpersonation(t *testing.T) {
 }
 
 func TestAuthConfigurationAndOriginFailuresAreHandled(t *testing.T) {
-	store := storage.NewFileStore(t.TempDir())
+	store := openTestStore(t, t.TempDir())
 	t.Setenv("VMRUNNER_JWT_SECRET", "")
 	h := NewHTTPHandler(store, nil)
 	rr := httptest.NewRecorder()
@@ -187,19 +187,14 @@ func TestAuthConfigurationAndOriginFailuresAreHandled(t *testing.T) {
 
 func TestWebSocketAuthenticationAndOwnership(t *testing.T) {
 	t.Chdir(t.TempDir())
-	store := storage.NewFileStore(t.TempDir())
+	store := openTestStore(t, t.TempDir())
 	a := testAuth(t, store)
 	for _, username := range []string{"alice", "bob"} {
 		if err := store.CreateUser(storage.User{Username: username, Role: "user"}, "password"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	path := filepath.Join(store.RuntimePath(), "session-1")
-	if err := os.MkdirAll(path, 0700); err != nil {
-		t.Fatal(err)
-	}
-	data, _ := json.Marshal(domain.Session{ID: "session-1", UserID: "alice", Status: domain.SessionStatusActive, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)})
-	if err := os.WriteFile(filepath.Join(path, "session.json"), data, 0600); err != nil {
+	if err := store.SaveSession(domain.Session{ID: "session-1", UserID: "alice", Status: domain.SessionStatusActive, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("VMRUNNER_SECRET", "test-secret")
@@ -257,7 +252,7 @@ func TestOverlayLaunchFailureReturns503AndServerKeepsServing(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
-	store := storage.NewFileStore(t.TempDir())
+	store := openTestStore(t, t.TempDir())
 	if err := store.CreateCTF(domain.CTF{ID: "ctf", Visibility: "public", Status: "published", Challenges: []domain.Challenge{{ID: "question", CTFID: "ctf", VMConfig: domain.VMConfig{ImagePath: "base.qcow2", ImageFormat: "qcow2", MemoryMB: 128}}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -296,9 +291,10 @@ func TestOverlayLaunchFailureReturns503AndServerKeepsServing(t *testing.T) {
 
 func TestCorruptCredentialStorageReturns503(t *testing.T) {
 	dir := t.TempDir()
-	store := storage.NewFileStore(dir)
+	store := openTestStore(t, dir)
 	h := NewHTTPHandler(store, nil, testAuth(t, store))
-	if err := os.WriteFile(filepath.Join(dir, "users.json"), []byte("broken-json"), 0600); err != nil {
+	// A closed database fails every query, like unreadable storage.
+	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{"/api/auth/login", "/api/auth/register"} {
@@ -316,9 +312,5 @@ func TestCorruptCredentialStorageReturns503(t *testing.T) {
 	h.handleMe(rr, req)
 	if rr.Code != 503 {
 		t.Fatalf("me: %d", rr.Code)
-	}
-	data, _ := os.ReadFile(filepath.Join(dir, "users.json"))
-	if string(data) != "broken-json" {
-		t.Fatal("corrupt credentials overwritten")
 	}
 }

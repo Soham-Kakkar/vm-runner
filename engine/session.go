@@ -48,6 +48,7 @@ type SessionManager struct {
 	sessions    map[string]*sessionRecord
 	store       Store
 	authorize   func(string, domain.CTF, time.Time) error
+	scored      func(string, domain.CTF, time.Time) bool
 	solveEvents chan<- FlagFoundEvent
 	secret      []byte
 	runtimeDir  string
@@ -89,6 +90,12 @@ func New(store Store, cfg Config) (*SessionManager, error) {
 		}
 	}
 
+	if cfg.Scored == nil {
+		cfg.Scored = func(_ string, ctf domain.CTF, now time.Time) bool {
+			return domain.IsOpen(ctf, now)
+		}
+	}
+
 	sm := &SessionManager{
 		sessions:    make(map[string]*sessionRecord),
 		store:       store,
@@ -100,6 +107,7 @@ func New(store Store, cfg Config) (*SessionManager, error) {
 		closed:      make(chan struct{}),
 		launchVM:    cfg.LaunchVM,
 		authorize:   cfg.Authorize,
+		scored:      cfg.Scored,
 	}
 
 	if sm.retention <= 0 {
@@ -906,6 +914,7 @@ func (sm *SessionManager) onSolved(record *sessionRecord, when time.Time, challe
 	}
 
 	if ctfID != "" {
+		awarded := sm.award(ctfID, record.session.UserID, challengeID, when)
 		lastCommand := record.commands.LastCommand()
 		event := domain.TelemetryEvent{
 			CTFID:       ctfID,
@@ -914,21 +923,43 @@ func (sm *SessionManager) onSolved(record *sessionRecord, when time.Time, challe
 			User:        record.session.UserID,
 			LastCommand: lastCommand,
 			IsCorrect:   true,
+			Awarded:     awarded,
 			CreatedAt:   when,
 		}
 		if err := sm.store.AppendTelemetry(ctfID, event); err != nil {
 			log.Printf("warning: failed to append telemetry for ctf %s: %v", ctfID, err)
 		}
-
-		if record.session.UserID != "" {
-			if _, err := sm.store.IncrementScore(ctfID, record.session.UserID); err != nil {
-				log.Printf("warning: failed to update score for ctf %s: %v", ctfID, err)
-			}
-		}
 	}
 
 	record.emit(Event{Type: "flag_found", Payload: map[string]string{"challenge_id": challengeID}})
 	return true
+}
+
+// award records a scored solve. Anonymous sessions, previews and repeat
+// solves earn nothing.
+func (sm *SessionManager) award(ctfID, userID, challengeID string, when time.Time) bool {
+	if userID == "" {
+		return false
+	}
+
+	definition, err := sm.store.GetCTF(ctfID)
+
+	if err != nil {
+		log.Printf("warning: failed to read ctf %s for scoring: %v", ctfID, err)
+		return false
+	}
+
+	if !sm.scored(userID, definition, when) {
+		return false
+	}
+
+	awarded, err := sm.store.RecordSolve(ctfID, userID, challengeID, when)
+
+	if err != nil {
+		log.Printf("warning: failed to record solve for ctf %s: %v", ctfID, err)
+	}
+
+	return awarded
 }
 
 func hasCorrectSubmission(submissions []domain.Submission, challengeID string) bool {

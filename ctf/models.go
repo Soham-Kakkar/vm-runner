@@ -90,14 +90,16 @@ type Session struct {
 }
 
 type TelemetryEvent struct {
-	ID          string    `json:"id"`
-	CTFID       string    `json:"ctf_id"`
-	SessionID   string    `json:"session_id"`
-	ChallengeID string    `json:"challenge_id"`
-	User        string    `json:"user"`
-	LastCommand string    `json:"last_command"`
-	IsCorrect   bool      `json:"is_correct"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID          string `json:"id"`
+	CTFID       string `json:"ctf_id"`
+	SessionID   string `json:"session_id"`
+	ChallengeID string `json:"challenge_id"`
+	User        string `json:"user"`
+	LastCommand string `json:"last_command"`
+	IsCorrect   bool   `json:"is_correct"`
+	// Awarded is false for a repeat solve, which earns no points.
+	Awarded   bool      `json:"awarded"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type ScoreEntry struct {

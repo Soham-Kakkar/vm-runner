@@ -12,8 +12,14 @@ VMRUNNER_PUBLIC_ORIGIN=https://ctf.example.com
 
 For local HTTP, set cookie security to `false` and origin to `http://localhost:8080`.
 Every account can create and solve CTFs; no maker role is required.
-For optional administrator access, register, stop the server, set the account's
-`role` to `admin` in the data directory's `users.json`, then restart.
+For optional administrator access, register, then run:
+
+```sh
+sqlite3 data/vmrunner.db "UPDATE users SET role = 'admin' WHERE username = 'your-name'"
+```
+
+Administrators can manage any CTF and session. Accounts, CTFs, scores and
+telemetry live in that one database file in the data directory.
 
 ## Request limits
 
@@ -145,8 +151,10 @@ installing an OS from an ISO:
 
 ```sh
 scripts/build-demo-qcow2.sh
-cp examples/ctf/demo-ctf.json data/ctfs/demo-ctf.json
 ```
+
+Then create a CTF in the maker, upload the built image, and add the questions
+from `examples/ctf/demo-ctf.json`.
 
 The script downloads an Ubuntu cloud qcow2, builds the guest `vmrunner` helper,
 injects the helper plus `place_flags.sh` and `vmrunner.service`, enables serial

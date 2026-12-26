@@ -4,19 +4,16 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	domain "github.com/Soham-Kakkar/vm-runner/ctf"
-	"github.com/Soham-Kakkar/vm-runner/storage"
 )
 
 func TestUpdateCTFAllowsCreatorToEditChallenges(t *testing.T) {
 	baseDir := t.TempDir()
-	store := storage.NewFileStore(baseDir)
+	store := openTestStore(t, baseDir)
 	createdAt := time.Date(2026, 4, 30, 1, 2, 3, 0, time.UTC)
 	existing := domain.CTF{
 		ID:         "edit-me",
@@ -119,18 +116,17 @@ func TestUpdateCTFAllowsCreatorToEditChallenges(t *testing.T) {
 		t.Fatal("new question must have its own ID")
 	}
 
-	data, err := os.ReadFile(filepath.Join(baseDir, "ctfs", "edit-me.json"))
+	saved, err := store.GetCTF(existing.ID)
 	if err != nil {
-		t.Fatalf("failed to read updated ctf file: %v", err)
+		t.Fatal(err)
 	}
-	text := string(data)
-	if !strings.Contains(text, "flag{new+<hmac>}") || strings.Contains(text, `\u003c`) || strings.Contains(text, `\u003e`) {
-		t.Fatalf("updated ctf json did not preserve hmac template angles: %s", text)
+	if saved.Challenges[0].Template != "flag{new+<hmac>}" {
+		t.Fatalf("updated question did not preserve hmac template angles: %q", saved.Challenges[0].Template)
 	}
 }
 
 func TestUpdateCTFRejectsNonCreator(t *testing.T) {
-	store := storage.NewFileStore(t.TempDir())
+	store := openTestStore(t, t.TempDir())
 	if err := store.CreateCTF(domain.CTF{
 		ID:     "creator-only",
 		Title:  "Creator Only",

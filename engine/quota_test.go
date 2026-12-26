@@ -33,7 +33,7 @@ func (*quotaTestVM) SendInput(s string) (int, error) { return len(s), nil }
 
 func quotaManager(t *testing.T) *SessionManager {
 	t.Helper()
-	store := storage.NewFileStore(t.TempDir())
+	store := openTestStore(t, t.TempDir())
 	cfg := domain.VMConfig{MemoryMB: 1024, CPUs: 1, TimeoutSeconds: 1800}
 	if err := store.CreateCTF(domain.CTF{ID: "ctf", Visibility: domain.CTFVisibilityPublic, Status: domain.CTFStatusPublished, Challenges: []domain.Challenge{
 		{ID: "q1", CTFID: "ctf", VMConfig: cfg},
@@ -247,7 +247,7 @@ func TestVMConfigCeilingsAndReuse(t *testing.T) {
 	}
 }
 
-func newTestManager(t *testing.T, store *storage.FileStore) *SessionManager {
+func newTestManager(t *testing.T, store *storage.Store) *SessionManager {
 	t.Helper()
 	sm, err := New(store, Config{Secret: []byte("test-secret"), RuntimeDir: store.RuntimePath(), Authorize: func(userID string, ctf domain.CTF, now time.Time) error {
 		if domain.IsOpen(ctf, now) {

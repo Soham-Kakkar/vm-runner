@@ -40,7 +40,7 @@ func assertNoFlagField(t *testing.T, body []byte) {
 }
 
 func TestCTFResponsesHideFlagsExceptForCreator(t *testing.T) {
-	store := storage.NewFileStore(t.TempDir())
+	store := openTestStore(t, t.TempDir())
 	for _, visibility := range []string{domain.CTFVisibilityPublic, domain.CTFVisibilityPrivate} {
 		if err := store.CreateCTF(domain.CTF{
 			ID: visibility, Maker: "builder", Visibility: visibility, Status: domain.CTFStatusPublished,
@@ -99,7 +99,7 @@ func TestSessionResponsesHideFlagsWithoutBreakingValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	store := storage.NewFileStore(t.TempDir())
+	store := openTestStore(t, t.TempDir())
 	if err := store.CreateCTF(domain.CTF{
 		ID: "public", Maker: "builder", Visibility: domain.CTFVisibilityPublic, Status: domain.CTFStatusPublished,
 		Challenges: []domain.Challenge{
@@ -177,7 +177,7 @@ func TestSessionResponsesHideFlagsWithoutBreakingValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctf.Status = domain.CTFStatusDisabled
-	if err := store.CreateCTF(ctf); err != nil {
+	if err := store.UpdateCTF(ctf, ctf.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 	for _, question := range []string{"q2", "q1"} {

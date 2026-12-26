@@ -13,7 +13,7 @@ import (
 )
 
 func TestCTFAvailabilityRoutes(t *testing.T) {
-	store := storage.NewFileStore(t.TempDir())
+	store := openTestStore(t, t.TempDir())
 	past, future := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
 	ctfs := []domain.CTF{
 		{ID: "open", Status: "published", Visibility: "public", StartTime: &past, EndTime: &future},

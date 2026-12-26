@@ -20,14 +20,14 @@ const tokenLifetime = time.Hour
 // Auth is shared by HTTP and WebSocket handlers. Invalid configuration disables
 // authentication with a recoverable 503 response rather than stopping the server.
 type Auth struct {
-	store     *storage.FileStore
+	store     *storage.Store
 	secret    []byte
 	secure    bool
 	origin    string
 	configErr error
 }
 
-func NewAuth(store *storage.FileStore) *Auth {
+func NewAuth(store *storage.Store) *Auth {
 	a := &Auth{store: store, secret: []byte(os.Getenv("VMRUNNER_JWT_SECRET")), secure: os.Getenv("VMRUNNER_COOKIE_SECURE") != "false", origin: strings.TrimRight(os.Getenv("VMRUNNER_PUBLIC_ORIGIN"), "/")}
 
 	if len(a.secret) < 32 {

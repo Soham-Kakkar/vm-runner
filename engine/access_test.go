@@ -58,7 +58,7 @@ func TestClosingCTFBlocksExistingSessionsAndAutomaticSolves(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctf.Status = domain.CTFStatusDisabled
-	if err := sm.store.(*storage.FileStore).CreateCTF(ctf); err != nil {
+	if err := sm.store.(*storage.Store).UpdateCTF(ctf, ctf.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := sm.StartSessionWithID("q1", "", "bob"); !errors.Is(err, ErrCTFUnavailable) {
@@ -76,7 +76,7 @@ func TestClosingCTFBlocksExistingSessionsAndAutomaticSolves(t *testing.T) {
 	if sm.onSolved(record, time.Now(), "q1") {
 		t.Fatal("automatic flag detection credited a disabled CTF")
 	}
-	board, err := sm.store.(*storage.FileStore).GetScores("ctf")
+	board, err := sm.store.(*storage.Store).GetScores("ctf")
 	if err != nil || len(board.Scores) != 0 {
 		t.Fatalf("closed CTF changed scores: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestCTFClosingDuringLaunchRollsBackVMAndQuota(t *testing.T) {
 		}
 		ended := time.Now().Add(-time.Second)
 		ctf.EndTime = &ended
-		return v, sm.store.(*storage.FileStore).CreateCTF(ctf)
+		return v, sm.store.(*storage.Store).UpdateCTF(ctf, ctf.UpdatedAt)
 	}
 	if _, err := sm.StartSessionWithID("q1", "", "alice"); !errors.Is(err, ErrCTFUnavailable) {
 		t.Fatalf("expired during launch: %v", err)
@@ -115,7 +115,7 @@ func TestCTFClosingDuringLaunchRollsBackVMAndQuota(t *testing.T) {
 
 func TestBuilderCanLaunchAndSolvePrivateDraftPreview(t *testing.T) {
 	sm := quotaManager(t)
-	if err := sm.store.(*storage.FileStore).CreateUser(storage.User{Username: "builder", Role: "admin"}, "password"); err != nil {
+	if err := sm.store.(*storage.Store).CreateUser(storage.User{Username: "builder", Role: "admin"}, "password"); err != nil {
 		t.Fatal(err)
 	}
 	ctf, err := sm.store.GetCTF("ctf")
@@ -124,7 +124,7 @@ func TestBuilderCanLaunchAndSolvePrivateDraftPreview(t *testing.T) {
 	}
 	ctf.Maker, ctf.Status, ctf.Visibility = "builder", domain.CTFStatusDraft, domain.CTFVisibilityPrivate
 	ctf.Challenges[0].Flag = "flag{preview}"
-	if err := sm.store.(*storage.FileStore).CreateCTF(ctf); err != nil {
+	if err := sm.store.(*storage.Store).UpdateCTF(ctf, ctf.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 	s, err := sm.StartSessionWithID("q1", "", "builder")
@@ -133,5 +133,9 @@ func TestBuilderCanLaunchAndSolvePrivateDraftPreview(t *testing.T) {
 	}
 	if correct, _, err := sm.SubmitAnswer(s.ID, "flag{preview}", ""); err != nil || !correct {
 		t.Fatalf("preview validation failed: %v", err)
+	}
+	board, err := sm.store.(*storage.Store).GetScores("ctf")
+	if err != nil || len(board.Scores) != 0 {
+		t.Fatalf("draft preview earned points: %+v, %v", board.Scores, err)
 	}
 }

@@ -18,13 +18,13 @@ import (
 )
 
 type HTTPHandler struct {
-	store          *storage.FileStore
+	store          *storage.Store
 	sessionManager *engine.SessionManager
 	auth           *Auth
 	uploads        *uploadLimits
 }
 
-func NewHTTPHandler(store *storage.FileStore, sm *engine.SessionManager, auth ...*Auth) *HTTPHandler {
+func NewHTTPHandler(store *storage.Store, sm *engine.SessionManager, auth ...*Auth) *HTTPHandler {
 	var authenticator *Auth
 
 	if len(auth) > 0 {
