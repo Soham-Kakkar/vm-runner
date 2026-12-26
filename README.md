@@ -1,4 +1,4 @@
-<h1 align="center">VM Runner</h1>
+<h1 align="center">VMRunner</h1>
 
 <p align="center">A self-hosted CTF platform where every player gets their own virtual machine in the browser.</p>
 
@@ -19,7 +19,7 @@
 </p>
 
 
-VM Runner runs CTF challenges as full virtual machines. Builders upload a qcow2
+VMRunner runs CTF challenges as full virtual machines. Builders upload a qcow2
 disk image, write their questions and publish. Players launch a private VM from
 the browser and work in a serial terminal or a graphical desktop. There's no
 client or VPN to set up, and no shared machine for players to trip over each
@@ -47,12 +47,12 @@ It is a single Go binary with a SQLite file, and runs on any Linux host with KVM
   (noVNC), with clipboard support for graphical guests.
 - **No reboots between questions.** Switch to another question of the same CTF
   in the same VM.
+- **Solved the moment you see it.** When your flag appears in the console, it's detected and scored right away; no copy-pasting into a form.
 
 **For builders**
 - **Build in the browser.** The web maker handles images, questions, static or
   per-session flags, visibility and schedules, with previews before publishing.
-- **Fair scoring.** Each question scores once per player, and flags that show up
-  in the console are detected and scored automatically.
+- **Fair scoring.** Each question scores once per player.
 
 **For operators**
 - **Easy to host.** One Go binary and one SQLite file.
@@ -66,7 +66,7 @@ It is a single Go binary with a SQLite file, and runs on any Linux host with KVM
 ## Anti-cheat: per-session flags
 
 A question's flag is a template that you write, such as
-`flag{weak_sudo_rules_<hmac>}`. The text is yours; VM Runner fills in only the
+`flag{weak_sudo_rules_<hmac>}`. The text is yours; VMRunner fills in only the
 `<hmac>` part, and differently for every session:
 
 ```mermaid
@@ -125,7 +125,7 @@ HTTPS, proxies, admin setup and the demo CTF are covered in the
 
 ## Security model
 
-Any registered account can upload a disk image, so VM Runner treats every guest
+Any registered account can upload a disk image, so VMRunner treats every guest
 as hostile.
 
 - **Isolation from the host.** Guests have no network, no QEMU monitor, and a

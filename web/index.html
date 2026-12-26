@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>VM Runner - Interactive CTF Platform</title>
+  <title>VMRunner - Interactive CTF Platform</title>
   <link rel="stylesheet" href="/styles.css">
   <script src="/auth.js"></script>
 </head>
@@ -12,7 +12,7 @@
   <header style="padding: 24px 40px; border-bottom: 1px solid var(--border-default); display: flex; justify-content: space-between; align-items: center; background: var(--bg-sidebar); position: sticky; top: 0; z-index: 10;">
     <div class="brand">
       <div class="brand-mark">VM</div>
-      <h1 style="font-size: 20px;">VM Runner</h1>
+      <h1 style="font-size: 20px;">VMRunner</h1>
     </div>
     <div class="btn-group">
       <a href="/login/" id="nav-account" class="btn">Sign In</a>
@@ -23,11 +23,11 @@
   <main style="flex-grow: 1;">
     <section class="hero">
       <div class="container">
-        <h1>Interactive CTF Environments</h1>
-        <p>Deploy high-performance, isolated VMs in seconds. Full terminal and GUI access directly from your browser with deterministic HMAC validation.</p>
+        <h1>A private VM for every player</h1>
+        <p>Self-hosted CTFs on QEMU/KVM. Launch an isolated virtual machine in one click and hack in a browser terminal or desktop, with per-session flags that can't be shared.</p>
         <div class="btn-group">
-          <a href="/register/" class="btn primary btn-large">Start Hacking Now</a>
-          <a href="/dashboard/" class="btn btn-large">View Dashboard</a>
+          <a href="/register/" class="btn primary btn-large">Create an account</a>
+          <a href="/dashboard/" class="btn btn-large">Browse CTFs</a>
         </div>
       </div>
     </section>
@@ -35,19 +35,34 @@
     <section class="container" style="padding: 80px 20px;">
       <div class="grid">
         <div class="card">
-          <div style="font-size: 32px;">🚀</div>
-          <h3 style="font-size: 20px;">Instant Deployment</h3>
-          <p>QEMU-backed sessions with custom qcow2 overlays. Your changes are isolated and cleaned up automatically.</p>
+          <div style="font-size: 32px;">🖥️</div>
+          <h3 style="font-size: 20px;">A machine of your own</h3>
+          <p>Every session boots a fresh KVM virtual machine on a copy-on-write qcow2 overlay. Break anything; the base image is never touched.</p>
         </div>
         <div class="card">
-          <div style="font-size: 32px;">🖥️</div>
-          <h3 style="font-size: 20px;">Dual Mode Display</h3>
-          <p>Seamlessly switch between high-speed serial terminals and full VNC graphical desktops with perfect mouse sync.</p>
+          <div style="font-size: 32px;">🌐</div>
+          <h3 style="font-size: 20px;">Straight from the browser</h3>
+          <p>A serial console over xterm.js or a full graphical desktop over noVNC, with clipboard support. No client, no VPN.</p>
         </div>
         <div class="card">
           <div style="font-size: 32px;">🔐</div>
-          <h3 style="font-size: 20px;">Seed-based Flags</h3>
-          <p>Dynamic HMAC flag generation makes each session unique, preventing flag sharing and ensuring fair play.</p>
+          <h3 style="font-size: 20px;">Built-in anti-cheat</h3>
+          <p>Flags are derived with HMAC from each session's seed, so a leaked flag fails for everyone else. Wrong answers are rate-limited.</p>
+        </div>
+        <div class="card">
+          <div style="font-size: 32px;">🛠️</div>
+          <h3 style="font-size: 20px;">Build in the browser</h3>
+          <p>Upload a qcow2 image, write questions with static or per-session flags, then schedule and publish from the maker.</p>
+        </div>
+        <div class="card">
+          <div style="font-size: 32px;">🛡️</div>
+          <h3 style="font-size: 20px;">Sandboxed by default</h3>
+          <p>No guest network, no QEMU monitor, QEMU confined by seccomp, and checks that reject unsafe images.</p>
+        </div>
+        <div class="card">
+          <div style="font-size: 32px;">📦</div>
+          <h3 style="font-size: 20px;">Easy to self-host</h3>
+          <p>One Go binary and one SQLite file, on any Linux host with KVM.</p>
         </div>
       </div>
     </section>
@@ -56,7 +71,7 @@
       <div class="container">
         <div class="brand" style="justify-content: center; margin-bottom: 16px;">
           <div class="brand-mark">VM</div>
-          <span style="font-weight: 600;">VM Runner</span>
+          <span style="font-weight: 600;">VMRunner</span>
         </div>
         <p>Free software under the GNU GPLv3.</p>
       </div>

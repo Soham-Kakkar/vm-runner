@@ -1,71 +1,39 @@
-# Guest Example Artifacts
+# Demo CTF
 
-The reference guest-side setup for VMRunner-backed CTFs lives in `guest-share/`
-at the repository root.
-For the full ISO-to-working-CTF procedure, read `docs/ISO_TO_QCOW2.md` from the
-repository root.
+`demo-ctf.json` describes a small two-question CTF for trying VMRunner end to
+end. Both questions use per-session flags, so every player gets different ones.
 
-Files:
+## Try it
 
-- `vmrunner.service`: systemd unit that runs the flag placement bootstrap.
-- `vmrunner.openrc`: OpenRC unit for Alpine-style guests.
-- `place_flags.sh`: reads the injected seed, generates expected flags, and prepares challenge files inside the guest.
+1. Build the image:
 
-Expected runtime layout inside the guest:
+   ```sh
+   scripts/build-demo-qcow2.sh
+   ```
 
-- `vmrunner` installed at `/usr/local/bin/vmrunner`
-- `place_flags.sh` installed at `/usr/local/bin/place_flags.sh`
-- server seed exposed by QEMU as the `vmrunner` 9p mount tag
-- seed source temporarily mounted at `/mnt/vmrunner/seed` during bootstrap;
-  the service unmounts the share after copying it
-- private seed copy at `/run/vmrunner/seed`, owned by `vmrunner`
-- flag output directory owned by `vmrunner:ctf` at `/var/lib/vmrunner/challenges`
-- optional base image asset at `/opt/ctf/abc_base.jpg` (readable by `vmrunner`)
+   It downloads an Ubuntu cloud image, installs the guest helper and its boot
+   service, and writes `data/ctfs/demo-ctf/base.qcow2`. It needs `go`,
+   `qemu-img`, `virt-customize` and `wget`.
+2. In `/maker/`, create a CTF, upload that image, and add the two questions
+   below with the same flag templates.
+3. Publish it, then launch it from the dashboard.
 
-The solve page exposes the VM console. It does not separately display files
-from the qcow2. The `ctf` user must inspect the files from inside the VM.
+## Questions
 
-Suggested guest permissions:
+The console logs in as `ctf` automatically, and both files are in
+`/var/lib/vmrunner/challenges`.
 
-```sh
-adduser -D -H -s /sbin/nologin vmrunner
-addgroup ctf
-adduser ctf ctf
-adduser vmrunner ctf
-install -o vmrunner -g vmrunner -m 0500 vmrunner /usr/local/bin/vmrunner
-install -o vmrunner -g vmrunner -m 0500 place_flags.sh /usr/local/bin/place_flags.sh
-install -d -o vmrunner -g ctf -m 2750 /var/lib/vmrunner/challenges
-```
+1. **Find the text flag.** The flag `flag{txt+<hmac>_txt}` is in `nope.txt`.
+2. **Find the image flag.** The flag `flag{lol--<hmac>_img}` is in `yep.jpg`,
+   so `strings yep.jpg` finds it.
 
-If a challenge script writes into `/home/ctf` instead, make that directory
-writable by the service user and group-readable by the student:
+## Keep the templates in step
 
-```sh
-install -d -o ctf -g ctf -m 2775 /home/ctf
-adduser vmrunner ctf 2>/dev/null || usermod -aG ctf vmrunner
-```
+The guest writes its flags at boot with
+[`guest-share/place_flags.sh`](../../guest-share/place_flags.sh). Its templates
+must match the ones in the maker character for character, or every answer is
+rejected: `flag{text+<hmac>_txt}` and `flag{txt+<hmac>_txt}` are different
+flags.
 
-The service examples mount the QEMU 9p tag automatically:
-
-```sh
-mkdir -p /mnt/vmrunner
-mount -t 9p -o trans=virtio,version=9p2000.L vmrunner /mnt/vmrunner
-```
-
-To try the script manually inside a guest or container:
-
-```sh
-export VMRUNNER_BIN=./vmrunner
-export SEED_PATH=/tmp/vmrunner-seed
-export FLAG_ROOT=/tmp/vmrunner-challenges
-sh ./place_flags.sh
-```
-
-Generated demo outputs:
-
-- `abc.txt`: `flag{<hmac>_txt}` starts at character 80 by default.
-- `abc.jpg`: `FLAG:flag{<hmac>_img}` is appended so `strings abc.jpg` can find it.
-
-The flag templates in `place_flags.sh` must exactly match the maker UI. If the
-guest writes `flag{txt+<hmac>_txt}` but the web question expects
-`flag{text+<hmac>_txt}`, submissions will fail.
+To build an image of your own, follow the
+[image guide](../../docs/ISO_TO_QCOW2.md).

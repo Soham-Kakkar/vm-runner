@@ -19,20 +19,20 @@
       "id": "chal_txt",
       "ctf_id": "demo_ctf",
       "title": "Find the text flag",
-      "description": "Recover the flag hidden in abc.txt.",
+      "description": "Recover the flag hidden in nope.txt.",
       "image_id": "img_demo",
       "validator": "hmac",
-      "template": "flag{<hmac>_txt}",
+      "template": "flag{txt+<hmac>_txt}",
       "question_no": 1
     },
     {
       "id": "chal_img",
       "ctf_id": "demo_ctf",
       "title": "Find the image flag",
-      "description": "Run strings on abc.jpg to recover the flag.",
+      "description": "Run strings on yep.jpg to recover the flag.",
       "image_id": "img_demo",
       "validator": "hmac",
-      "template": "flag{<hmac>_img}",
+      "template": "flag{lol--<hmac>_img}",
       "question_no": 2
     }
   ]

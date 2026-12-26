@@ -1,4 +1,4 @@
-// Command server runs the VM Runner web app: it opens the data directory,
+// Command server runs the VMRunner web app: it opens the data directory,
 // starts the session manager and serves the API, consoles and web UI.
 package main
 

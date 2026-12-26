@@ -26,7 +26,7 @@ Options:
                           gtk opens a local QEMU window (default: serial)
   --vnc-display N         VNC display number, port is 5900+N (default: 9)
   --disk-if virtio|ide|sata
-                          virtio matches VM Runner's QEMU path for Linux guests;
+                          virtio matches VMRunner's QEMU path for Linux guests;
                           ide is broad compatibility (default: virtio)
   --share PATH            expose host path as 9p mount tag "share"
   --net user|none         user NAT or no network (default: user)
