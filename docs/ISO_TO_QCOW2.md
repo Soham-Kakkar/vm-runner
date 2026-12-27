@@ -9,7 +9,7 @@ starts each solver session from that image with a separate writable overlay.
 
 ## 1. Install the OS (host)
 
-On a Linux host, install Go (see the [requirements](../README.md#requirements)),
+On a Linux host, install Go (see the [requirements](../README.md#quick-start)),
 QEMU and a VNC client, and ensure you have KVM access. Run all host commands
 from the repository root. Download an x86-64 Linux installer ISO, then replace
 `images/your-os.iso` below with its actual path. Choose a new output disk path
@@ -103,7 +103,7 @@ qemu-img check build/challenge.qcow2
 
 ## Upload and verify
 
-1. Follow the [server configuration](../README.md#build-and-configure) to create
+1. Follow the [server configuration](../README.md#quick-start) to create
    `.env` with both secrets. Start the server with `go run ./cmd/server` from
    the repository root and open `http://localhost:8080`.
 2. Register an account, open `/maker/`, enter a CTF name, and select
@@ -140,11 +140,10 @@ For Ubuntu/systemd, `scripts/build-demo-qcow2.sh` builds an embedded cloud image
 using `virt-customize`; it requires Go, QEMU, wget, and libguestfs tools. For a
 manual installation, use `guest-share/vmrunner.service`, equivalent account and
 file permissions, and an enabled serial getty. Its flag directory is
-`/var/lib/vmrunner/challenges`. The fresh-image browser test covered Alpine/OpenRC;
-Ubuntu/systemd has not received that same runtime validation.
+`/var/lib/vmrunner/challenges`. Alpine/OpenRC images have been tested end to
+end in the browser; Ubuntu/systemd images have not yet.
 
 If files are missing, inspect the boot output, verify the helper and script are
 installed and executable by `vmrunner`, and check that the output directory is
 writable by that user. If answers fail, compare question numbers and templates
-exactly. Existing images need the updated guest service installed to receive the
-seed-share fix; updating the repository alone does not patch a qcow2.
+exactly.

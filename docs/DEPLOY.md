@@ -101,8 +101,7 @@ install -o vmrunner -g vmrunner -m 0500 guest-share/place_flags.sh /usr/local/bi
 Use `guest-share/vmrunner.service` for systemd guests or
 `guest-share/vmrunner.openrc` for Alpine/OpenRC guests. The service detaches the
 read-only seed share after copying the seed so regular solver accounts cannot
-read the original seed. Reinstall the service in existing images to apply this
-behavior.
+read the original seed.
 
 ## Maker Flow
 

@@ -23,17 +23,18 @@ VMRunner runs CTF challenges as full virtual machines. Builders upload a qcow2
 disk image, write their questions and publish. Players launch a private VM from
 the browser and work in a serial terminal or a graphical desktop. There's no
 client or VPN to set up, and no shared machine for players to trip over each
-other on. Built-in anti-cheat gives each session its own flags, so answers can't
-be passed around.
+other on. Opt-in per-session flags give every player their own answers, so
+flags can't be passed around.
 
 It is a single Go binary with a SQLite file, and runs on any Linux host with KVM.
 
 ## Features
 
 **Built-in anti-cheat**
-- **Flags can't be shared.** Each player's flag is derived with HMAC from their
-  own session, so a flag posted in a chat or a write-up fails for everyone
-  else. The server stores no flags; it recomputes them to check answers.
+- **Flags can't be shared.** Turn on per-session flags for a question and each
+  player's flag is derived with HMAC from their own session, so a flag posted
+  in a chat or a write-up fails for everyone else. The server stores none of
+  them; it recomputes them to check answers.
   [How it works](#anti-cheat-per-session-flags).
 - **Answers leave a trail.** Every answer is logged with the last command typed
   before it, so answers that came out of nowhere stand out.
@@ -65,7 +66,10 @@ It is a single Go binary with a SQLite file, and runs on any Linux host with KVM
 
 ## Anti-cheat: per-session flags
 
-A question's flag is a template that you write, such as
+Each question has either a static flag, the same for everyone, or a
+per-session flag. Per-session flags are opt-in, question by question.
+
+A per-session flag is a template that you write, such as
 `flag{weak_sudo_rules_<hmac>}`. The text is yours; VMRunner fills in only the
 `<hmac>` part, and differently for every session:
 
@@ -86,8 +90,7 @@ Alice might find `flag{weak_sudo_rules_3fa9c}` while Bob finds
 `flag{weak_sudo_rules_b1e07}` for the same question. The server never stores
 either: it recomputes them from its secret when an answer arrives. A small guest
 helper ([`cmd/vmrunner`](cmd/vmrunner)) and a boot service do the in-guest part;
-see the [image guide](docs/ISO_TO_QCOW2.md).
-Static flags are supported too, for questions where a shared answer is fine.
+see the [image guide](docs/ISO_TO_QCOW2.md). Static flags need neither.
 
 ## Quick start
 
