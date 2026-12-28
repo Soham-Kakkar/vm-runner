@@ -7,7 +7,7 @@
   <img src="https://img.shields.io/badge/Virtualization-QEMU%2FKVM-FF6600?logo=qemu&logoColor=white" alt="QEMU and KVM">
   <img src="https://img.shields.io/badge/Storage-SQLite-003B57?logo=sqlite&logoColor=white" alt="SQLite storage">
   <img src="https://img.shields.io/badge/JavaScript-Vanilla-F7DF1E?logo=javascript&logoColor=black" alt="Vanilla JavaScript">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue?logo=gnu&logoColor=white" alt="GPLv3 license"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT license"></a>
 </p>
 
 <p align="center">
@@ -203,4 +203,4 @@ docs/               Deployment, image building and embedding guides
 
 ## License
 
-[GNU General Public License, version 3](LICENSE).
+[MIT](LICENSE).
